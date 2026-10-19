@@ -7,6 +7,10 @@
 // Run: npm test   (or: node tests/runtime.test.mjs). Exits non-zero on any failure.
 
 import createInstanceClass from "../src/runtime/instance.js";
+import { getUIHub } from "../src/runtime/uiHub.js";
+import canGoBack from "../src/aces/Navigation/c.CanGoBack.js";
+import lastChangedLayer from "../src/aces/Transitions/e.LastChangedLayer.js";
+import lastChangedState from "../src/aces/Transitions/e.LastChangedState.js";
 
 // ── Fake Construct environment ─────────────────────────────────────────────────────
 
@@ -439,6 +443,259 @@ test("showing a layer directly while its close waits on per-object animations di
   assert(L.isVisible === true && inst._getEntry("UI - Game").state === "visible", "stale close hid the layer");
 });
 
+// ── Shared UI hub: stack publishing (v1.4.0.0) ─────────────────────────────────────
+
+const HUB_KEY = "__salmanshh_ui_hub__";
+
+// A tracked UI: screens A, B, C and popups P, Q, all inside the "!UI" container. Every case
+// starts from a fresh hub (the runner also clears it) and records what is emitted after setup.
+function hubWorld(anim = 5, dur = 200) {
+  delete globalThis[HUB_KEY];
+  const names = ["A", "B", "C", "P", "Q"];
+  const layers = Object.fromEntries(names.map((n) => [n, mkLayer(n)]));
+  const root = mkLayer("!UI", names.map((n) => layers[n]));
+  const w = world({ props: P(anim, dur), layers: [root], instances: [] });
+  for (const n of ["A", "B", "C"]) w.inst._actTrackLayer(n, "normal", true, false);
+  for (const n of ["P", "Q"]) w.inst._actTrackLayer(n, "popup", true, false);
+  const hub = getUIHub();
+  const events = [];
+  hub.on("stack", (s) => events.push({ topic: "stack", ...s }));
+  hub.on("ready", (r) => events.push({ topic: "ready", ...r }));
+  const stacks = () => events.filter((e) => e.topic === "stack");
+  const readies = () => events.filter((e) => e.topic === "ready").map((e) => e.layer);
+  const clear = () => { events.length = 0; };
+  return { ...w, layers, hub, api: hub.getSlot("director"), events, stacks, readies, clear };
+}
+
+const popupsOf = (s) => s.popups.map((p) => `${p.name}${p.closing ? ":closing" : ""}${p.timed ? ":timed" : ""}`).join(",");
+
+test("hub: the director slot is claimed on creation, announced with a snapshot, and cleared on release", () => {
+  const hub = getUIHub();                                          // a subscriber that got there first
+  const seen = [];
+  const slots = [];
+  hub.on("stack", (s) => seen.push(s));
+  hub.on("slot:director", (api) => slots.push(api));
+  const { inst } = world({ props: P(5, 0), layers: [mkLayer("!UI", [mkLayer("A")])], instances: [] });
+  const api = hub.getSlot("director");
+  assert(api && ["getSnapshot", "goBack", "closePopup", "screenDepth"].every((k) => typeof api[k] === "function"),
+    "director API missing");
+  assert(slots.length === 1 && slots[0] === api, "slot:director not announced once");
+  assert(seen.length === 1 && seen[0].reason === "register" && seen[0].screens.length === 0, `register emits: ${JSON.stringify(seen)}`);
+  const snap = api.getSnapshot();
+  assert(JSON.stringify(Object.keys(snap)) === JSON.stringify(["screens", "popups", "layout", "reason"]) && snap.layout === "L1",
+    `snapshot shape ${JSON.stringify(snap)}`);
+  inst._tick();                                                    // lazy re-assert is a no-op while owner
+  assert(seen.length === 1 && slots.length === 1, "re-registered while still the owner");
+  hub.setSlot("director", { other: true });                        // someone else took it...
+  inst._release();                                                 // ...so releasing must not clear theirs
+  assert(hub.getSlot("director")?.other === true, "release cleared another owner's slot");
+  hub.setSlot("director", api);
+  inst._release();
+  assert(hub.getSlot("director") === null, "slot not cleared on release");
+});
+
+test("hub: push emits one stack snapshot listing the screen", () => {
+  const h = hubWorld();
+  h.inst._actFocusLayer("A");
+  const s = h.stacks();
+  assert(s.length === 1, `${s.length} emits`);
+  assert(JSON.stringify(s[0].screens) === '["A"]' && s[0].popups.length === 0 && s[0].layout === "L1" && s[0].reason === "push",
+    JSON.stringify(s[0]));
+  assert(h.api.screenDepth() === 1 && h.api.getSnapshot().screens[0] === "A", "API out of sync");
+});
+
+test("hub: push then Go back shrinks the screens with one emit each", () => {
+  const h = hubWorld(0, 200);
+  h.inst._actFocusLayer("A"); tick(h.inst, 30);
+  h.inst._actFocusLayer("B"); tick(h.inst, 30);
+  h.clear();
+  h.inst._actPopFocusStack();
+  assert(h.stacks().length === 1 && JSON.stringify(h.stacks()[0].screens) === '["A"]' && h.stacks()[0].reason === "back",
+    JSON.stringify(h.stacks()));
+  assert(h.readies().length === 0, "ready before the close finished");
+  tick(h.inst, 30);                                                // close completes: nothing new to publish
+  assert(h.stacks().length === 1, `${h.stacks().length} emits after the close completed`);
+  assert(h.readies().join() === "A", `ready ${h.readies()}`);
+});
+
+test("hub: Replace publishes exactly one snapshot", () => {
+  const h = hubWorld();
+  h.inst._actFocusLayer("A");
+  h.inst._actFocusLayer("B");
+  h.clear();
+  h.inst._actReplaceScreen("C");
+  const s = h.stacks();
+  assert(s.length === 1 && JSON.stringify(s[0].screens) === '["A","C"]' && s[0].reason === "replace", JSON.stringify(s));
+});
+
+test("hub: Go to first screen publishes exactly one snapshot and reports the root ready", () => {
+  const h = hubWorld(0, 200);
+  for (const n of ["A", "B", "C"]) { h.inst._actFocusLayer(n); tick(h.inst, 30); }
+  h.clear();
+  h.inst._actNavigateBackToRoot();
+  const s = h.stacks();
+  assert(s.length === 1 && JSON.stringify(s[0].screens) === '["A"]' && s[0].reason === "root", JSON.stringify(s));
+  assert(h.events.map((e) => e.topic).join() === "stack,ready" && h.readies().join() === "A", JSON.stringify(h.events));
+});
+
+test("hub: Return to unwinds several screens with one snapshot", () => {
+  const h = hubWorld();
+  for (const n of ["A", "B", "C"]) h.inst._actFocusLayer(n);
+  h.clear();
+  h.inst._actPopFocusToLayer("A");
+  const s = h.stacks();
+  assert(s.length === 1 && JSON.stringify(s[0].screens) === '["A"]' && s[0].reason === "returnTo", JSON.stringify(s));
+});
+
+test("hub: Close all popups publishes one snapshot (instant and animated)", () => {
+  const instant = hubWorld();
+  instant.inst._actShowPopup("P"); instant.inst._actShowPopup("Q");
+  instant.clear();
+  instant.inst._actCloseAllPopups();
+  assert(instant.stacks().length === 1 && instant.stacks()[0].popups.length === 0 && instant.stacks()[0].reason === "closeAllPopups",
+    JSON.stringify(instant.stacks()));
+
+  const h = hubWorld(0, 200);
+  h.inst._actShowPopup("P"); h.inst._actShowPopup("Q"); tick(h.inst, 30);
+  h.clear();
+  h.inst._actCloseAllPopups();
+  assert(h.stacks().length === 1 && popupsOf(h.stacks()[0]) === "P:closing,Q:closing", JSON.stringify(h.stacks()));
+  tick(h.inst, 30);                                                // both closes finish in the same frame
+  assert(h.stacks().length === 2 && h.stacks()[1].popups.length === 0, JSON.stringify(h.stacks()));
+});
+
+test("hub: popup show/hide reports closing, and a second close never restarts the animation", () => {
+  const h = hubWorld(0, 400);
+  h.inst._actShowPopup("P");
+  assert(h.stacks().length === 1 && popupsOf(h.stacks()[0]) === "P" && h.stacks()[0].reason === "showPopup" &&
+    h.readies().length === 0, JSON.stringify(h.events));
+  tick(h.inst, 40);
+  assert(h.readies().join() === "P", `ready ${h.readies()}`);
+  h.clear();
+
+  assert(h.api.closePopup("P") === true, "closePopup refused an open popup");
+  assert(h.stacks().length === 1 && popupsOf(h.stacks()[0]) === "P:closing" && h.stacks()[0].reason === "hidePopup",
+    JSON.stringify(h.stacks()));
+  tick(h.inst, 6);
+  const entry = h.inst._getEntry("P");
+  const progress = entry.animProgress;
+  assert(entry.animating && progress > 0, "precondition: close animating");
+  let closings = 0;
+  h.inst.on("OnLayerClosing", () => { closings++; });
+  assert(h.api.closePopup("P") === false, "closePopup accepted an already-closing popup");
+  h.inst._actHidePopup("P");                                       // the Popup "hide" action too
+  h.inst._actCloseAllPopups();
+  assert(closings === 0 && entry.animProgress === progress, `close restarted (closing triggers ${closings})`);
+  assert(h.stacks().length === 1, `${h.stacks().length} emits`);
+  tick(h.inst, 40);
+  assert(h.stacks().length === 2 && h.stacks()[1].popups.length === 0 && !h.inst._popupStack.includes("P"),
+    JSON.stringify(h.stacks()));
+  assert(h.api.closePopup("P") === false && h.api.closePopup("Nope") === false && h.api.closePopup("A") === false,
+    "closePopup on a closed / unknown / non-popup layer");
+  h.inst._actShowPopup("P");                                       // reopens normally after closing
+  tick(h.inst, 40);
+  assert(popupsOf(h.api.getSnapshot()) === "P" && h.api.closePopup("P") === true, "could not close a reopened popup");
+});
+
+test("hub: a popup reopened from its own On popup closed is not reported as closing", () => {
+  const h = hubWorld();                                            // type None: the close completes synchronously
+  h.inst._actShowPopup("P");
+  let reopened = false;
+  h.inst.on("OnPopupClosed", () => { if (!reopened) { reopened = true; h.inst._actShowPopup("P"); } });
+  h.inst._actHidePopup("P");
+  assert(reopened && popupsOf(h.api.getSnapshot()) === "P", popupsOf(h.api.getSnapshot()));
+  assert(h.api.closePopup("P") === true && h.api.getSnapshot().popups.length === 0, "reopened popup could not be closed");
+});
+
+test("hub: a timed popup is flagged", () => {
+  const h = hubWorld();
+  h.inst._actShowPopupFor("P", 60000);
+  const s = h.stacks();
+  assert(s.length === 1 && popupsOf(s[0]) === "P:timed" && s[0].reason === "showPopupTimed", JSON.stringify(s));
+  h.inst._actHidePopup("P");                                       // also cancels the real timer
+  assert(h.api.getSnapshot().popups.length === 0, "popup still open");
+});
+
+test("hub: ready fires once the opening transition has finished, after the snapshot", () => {
+  const h = hubWorld(0, 200);
+  h.inst._actFocusLayer("A");
+  assert(h.readies().length === 0, "ready before the transition finished");
+  tick(h.inst, 30);
+  assert(h.readies().join() === "A" && h.stacks().length === 1, JSON.stringify(h.events));
+
+  const instant = hubWorld();
+  instant.inst._actFocusLayer("A");                                // type None completes synchronously
+  assert(instant.events.map((e) => e.topic).join() === "stack,ready", JSON.stringify(instant.events));
+});
+
+test("hub: loading a savegame publishes the loaded stack once, after afterload", () => {
+  const h = hubWorld();
+  h.inst._actFocusLayer("A"); h.inst._actFocusLayer("B"); h.inst._actShowPopup("P");
+  const save = JSON.parse(JSON.stringify(h.inst._saveToJson()));
+  const h2 = hubWorld();
+  h2.inst._loadFromJson(save);
+  assert(h2.stacks().length === 0, "published before afterload");
+  h2.runtime._listeners.afterload.forEach((cb) => cb());
+  const s = h2.stacks();
+  assert(s.length === 1 && JSON.stringify(s[0].screens) === '["A","B"]' && popupsOf(s[0]) === "P" && s[0].reason === "load",
+    JSON.stringify(s));
+});
+
+test("hub: a new layout starting republishes the stack", () => {
+  const h = hubWorld();
+  h.inst._actFocusLayer("A");
+  h.clear();
+  h.runtime.layout.name = "L2";
+  h.runtime._listeners.afteranylayoutstart.forEach((cb) => cb());
+  const s = h.stacks();
+  assert(s.length === 1 && s[0].layout === "L2" && s[0].reason === "layoutStart" && s[0].screens[0] === "A", JSON.stringify(s));
+});
+
+test("hub: goBack runs Go back only when there is a screen, and actions that change nothing stay quiet", () => {
+  const h = hubWorld();
+  assert(h.api.goBack() === false && h.stacks().length === 0, "goBack on an empty stack");
+  h.inst._actSetLayerData("A", "k", 1);
+  h.inst._actFocusLayer("Nope");
+  h.inst._actHidePopup("Nope");
+  assert(h.stacks().length === 0, "emitted for a no-op");
+  h.inst._actFocusLayer("A");
+  h.clear();
+  assert(h.api.goBack() === true && h.api.screenDepth() === 0 && h.stacks().length === 1 && h.stacks()[0].reason === "back",
+    JSON.stringify(h.stacks()));
+});
+
+test("hub: a listener calling back into the director is published in order, not recursively", () => {
+  const h = hubWorld();
+  h.inst._actFocusLayer("A"); h.inst._actFocusLayer("B");
+  h.clear();
+  let once = false;
+  h.hub.on("stack", (s) => { if (!once && s.screens.length === 3) { once = true; h.api.goBack(); } });
+  h.inst._actFocusLayer("C");
+  const screens = h.stacks().map((s) => s.screens.join(""));
+  assert(JSON.stringify(screens) === '["ABC","AB"]', JSON.stringify(screens));
+});
+
+test("hub: CanGoBack and LastChanged* behave exactly as before", () => {
+  const h = hubWorld(0, 200);
+  const read = () => [canGoBack.call(h.inst), lastChangedLayer.call(h.inst), lastChangedState.call(h.inst)].join("|");
+  const seen = [read()];
+  h.inst._actFocusLayer("A"); seen.push(read()); tick(h.inst, 30); seen.push(read());
+  h.inst._actFocusLayer("B"); tick(h.inst, 30); seen.push(read());
+  h.inst._actShowPopup("P"); tick(h.inst, 30); seen.push(read());
+  h.inst._actHidePopup("P"); seen.push(read()); tick(h.inst, 30); seen.push(read());
+  h.inst._actPopFocusStack(); seen.push(read()); tick(h.inst, 30); seen.push(read());
+  h.inst._actPopFocusStack(); tick(h.inst, 30); seen.push(read());
+  h.inst._actFocusLayer("A"); h.inst._actFocusLayer("B"); h.inst._actNavigateBackToRoot(); seen.push(read());
+  h.inst._actReplaceScreen("C"); tick(h.inst, 30); seen.push(read());
+  h.inst._actPopFocusToLayer(""); tick(h.inst, 30); seen.push(read());
+  // Recorded by running this exact sequence against v1.3.1.0 (before the hub existed).
+  const expected = [
+    "false||", "true|A|focused", "true|A|focused", "true|B|focused", "true|P|visible", "true|P|hidden", "true|P|hidden",
+    "true|B|hidden", "true|B|hidden", "false|A|hidden", "true|A|focused", "true|C|focused", "false|C|focused",
+  ];
+  assert(JSON.stringify(seen) === JSON.stringify(expected), `\n      got      ${JSON.stringify(seen)}\n      expected ${JSON.stringify(expected)}`);
+});
+
 // ── Run ────────────────────────────────────────────────────────────────────────────
 
 const quiet = console.log;
@@ -446,6 +703,7 @@ let failed = 0;
 for (const { name, fn } of tests) {
   console.log = () => {};                                          // silence the plugin's own logging
   console.warn = () => {};
+  delete globalThis.__salmanshh_ui_hub__;                           // every case starts with no hub
   let error = null;
   try { fn(); } catch (e) { error = e; }
   console.log = quiet;

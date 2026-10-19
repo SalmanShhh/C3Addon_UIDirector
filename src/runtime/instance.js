@@ -2,6 +2,7 @@ import { id, addonType, properties as PROPERTY_DEFS } from "../../config.caw.js"
 import AddonTypeMap from "../../template/addonTypeMap.js";
 import { PROPERTY_TYPE } from "../../template/enums.js";
 import VERSION from "../../version.js";
+import { getUIHub } from "./uiHub.js";
 
 // _getInitProperties() returns values BY POSITION, and layout-only rows (group headers, info
 // rows, links) carry no value — so they are absent from that array and every property after a
@@ -122,6 +123,28 @@ export default function (parentClass) {
       this._ownerSuspendCounts = new Map();
       this._lastTickMs         = undefined;
       this._sweepCache         = null;
+
+      // Shared UI hub (see uiHub.js): the screen/popup stack is published as one coalesced
+      // "stack" snapshot per public action, plus "ready" once a layer is interactive.
+      this._hubDepth           = 0;      // nesting depth of _hubAction scopes
+      this._hubDirty           = false;  // a stack (or popup closing/timed flag) changed since the last emit
+      this._hubReason          = "";     // reason of the outermost scope, sent with the snapshot
+      this._hubReadyQueue      = [];     // layers that became interactive, emitted after the snapshot
+      this._hubFlushing        = false;
+      this._hubReleased        = false;
+      this._hubTicked          = false;
+      this._runtimeListeners   = [];
+      this._hubApi = {
+        "getSnapshot": () => this._buildHubSnapshot("query"),
+        "goBack": () => {
+          if (this._focusStack.length === 0) return false;
+          this._actPopFocusStack();
+          return true;
+        },
+        "closePopup": (name) => this._hubClosePopup(name),
+        "screenDepth": () => this._focusStack.length,
+      };
+      this._hubRegister();
     }
 
     // ─────────────────────────────────────────────────────────
@@ -144,7 +167,7 @@ export default function (parentClass) {
 
       // Clear the cached dim layer ref on layout change so _resolveDimLayer()
       // fetches a fresh reference from the new layout (IsSingleGlobal stale-ref gotcha).
-      this.runtime.addEventListener("beforelayout", () => {
+      this._addRuntimeListener("beforelayout", () => {
         this._dimLayerRef = null;
       });
 
@@ -153,17 +176,36 @@ export default function (parentClass) {
       // names, and an exception here would abort the rest of onCreate() — the savegame settle is
       // not worth losing container resolution or state restoration over.
       try {
-        this.runtime.addEventListener("afterload", () => {
+        this._addRuntimeListener("afterload", () => {
           this._settlePendingSettle(true);
+          // The loaded stacks, published once everything has settled.
+          this._hubAction("load", () => this._hubMarkDirty());
         });
       } catch (e) {
         this._log(`Could not listen for "afterload" (${e?.message ?? e}) — savegame settling falls back to load time`);
       }
 
-      if (this._getProperty("persistAcrossLayouts")) {
-        const saved = globalThis.__uimanager_state;
-        if (saved) this._loadFromJson(saved);
+      // A new layout means a new set of layers: let followers resync. Guarded like "afterload".
+      try {
+        this._addRuntimeListener("afteranylayoutstart", () => {
+          this._hubAction("layoutStart", () => this._hubMarkDirty());
+        });
+      } catch (e) {
+        this._log(`Could not listen for "afteranylayoutstart" (${e?.message ?? e})`);
       }
+
+      this._hubAction("create", () => {
+        if (this._getProperty("persistAcrossLayouts")) {
+          const saved = globalThis.__uimanager_state;
+          if (saved) this._loadFromJson(saved);
+        }
+        this._hubRegister();
+      });
+    }
+
+    _addRuntimeListener(eventName, callback) {
+      this.runtime.addEventListener(eventName, callback);
+      this._runtimeListeners.push([eventName, callback]);
     }
 
     // ─────────────────────────────────────────────────────────
@@ -208,7 +250,151 @@ export default function (parentClass) {
     }
 
     _release() {
+      this._hubReleased = true;
+      this._hubReadyQueue = [];
+      try {
+        getUIHub()["clearSlot"]("director", this._hubApi);
+      } catch (e) {
+        console.error("[UIDirector] could not clear the UI hub director slot:", e);
+      }
+      const runtime = this.runtime;
+      if (runtime && typeof runtime.removeEventListener === "function") {
+        for (const [eventName, callback] of this._runtimeListeners) {
+          try { runtime.removeEventListener(eventName, callback); } catch (_) { /* already gone */ }
+        }
+      }
+      this._runtimeListeners = [];
       super._release();
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // Shared UI hub publishing
+    // ─────────────────────────────────────────────────────────
+
+    // Claims the "director" slot (last writer wins) and publishes a fresh snapshot so anything
+    // already subscribed syncs immediately. Idempotent: does nothing while this instance owns it.
+    _hubRegister() {
+      if (this._hubReleased) return;
+      let hub;
+      try {
+        hub = getUIHub();
+        if (hub["getSlot"]("director") === this._hubApi) return;
+        hub["setSlot"]("director", this._hubApi);
+      } catch (e) {
+        console.error("[UIDirector] could not register with the UI hub:", e);
+        return;
+      }
+      this._hubAction("register", () => this._hubMarkDirty());
+    }
+
+    // Runs `fn` as one public action: any number of stack changes inside it (including nested
+    // actions and synchronous transition completions) produce a single "stack" emit at the end
+    // of the outermost scope.
+    _hubAction(reason, fn) {
+      if (this._hubDepth === 0) this._hubReason = reason;
+      this._hubDepth++;
+      try {
+        return fn();
+      } finally {
+        this._hubDepth--;
+        if (this._hubDepth === 0) this._hubFlush();
+      }
+    }
+
+    _hubMarkDirty() {
+      this._hubDirty = true;
+    }
+
+    _hubQueueReady(layerName) {
+      if (!layerName || this._hubReadyQueue.includes(layerName)) return;
+      this._hubReadyQueue.push(layerName);
+    }
+
+    // After a screen closes, the screen underneath is interactive again. Skipped while that screen
+    // is still running its own opening transition: its own completion reports it.
+    _queueReadyForTopScreen() {
+      const top = this._focusStack.at(-1);
+      if (!top) return;
+      const entry = this._getEntry(top.layerName);
+      if (!entry || (entry.animating && entry.animDir === "opening")) return;
+      this._hubQueueReady(top.layerName);
+    }
+
+    // Emits the pending snapshot, then any pending "ready" events. A listener that calls back into
+    // the director (goBack / closePopup) while this runs is published by the loop, not recursively.
+    _hubFlush() {
+      if (this._hubDepth > 0 || this._hubFlushing) return;
+      if (this._hubReleased) {
+        this._hubDirty = false;
+        this._hubReadyQueue = [];
+        return;
+      }
+      this._hubFlushing = true;
+      try {
+        const hub = getUIHub();
+        for (let guard = 0; guard < 32 && (this._hubDirty || this._hubReadyQueue.length > 0); guard++) {
+          if (this._hubDirty) {
+            this._hubDirty = false;
+            hub["emit"]("stack", this._buildHubSnapshot(this._hubReason));
+          }
+          const ready = this._hubReadyQueue;
+          this._hubReadyQueue = [];
+          for (const layerName of ready) {
+            hub["emit"]("ready", { "layer": layerName });
+          }
+        }
+      } catch (e) {
+        console.error("[UIDirector] UI hub publish failed:", e);
+      } finally {
+        this._hubFlushing = false;
+      }
+    }
+
+    // Fresh plain objects every time, so a subscriber can keep or mutate what it receives.
+    _buildHubSnapshot(reason) {
+      const popups = [];
+      for (const name of this._popupStack) {
+        const entry = this._getEntry(name);
+        popups.push({
+          "name": name,
+          "closing": this._isPopupClosing(entry),
+          "timed": !!entry && (entry.dismissTimer != null || !!entry.popupTimed),
+        });
+      }
+      return {
+        "screens": this._focusStack.map((f) => f.layerName),
+        "popups": popups,
+        "layout": this._currentLayoutName(),
+        "reason": String(reason ?? ""),
+      };
+    }
+
+    _currentLayoutName() {
+      try {
+        const name = this.runtime?.layout?.name;
+        return typeof name === "string" ? name : "";
+      } catch (_) {
+        return "";   // the runtime is not available yet (constructor)
+      }
+    }
+
+    // A popup is closing from the moment Hide starts until its close transition removes it from
+    // the popup stack. Anything that supersedes that transition (a reopen, a direct state change)
+    // replaces entry.animBarrier, which ends "closing" without needing its own bookkeeping.
+    _isPopupClosing(entry) {
+      return !!entry &&
+        entry.popupCloseSignal != null &&
+        entry.popupCloseSignal === entry.animBarrier &&
+        this._popupStack.includes(entry.name);
+    }
+
+    _hubClosePopup(name) {
+      const layerName = String(name ?? "");
+      const entry = this._getEntry(layerName);
+      if (!entry || entry.role !== "popup") return false;
+      if (!this._popupStack.includes(layerName) || this._isPopupClosing(entry)) return false;
+      this._actHidePopup(layerName);
+      return true;
     }
 
     // ─────────────────────────────────────────────────────────
@@ -1640,6 +1826,17 @@ export default function (parentClass) {
     // ─────────────────────────────────────────────────────────
 
     _tick() {
+      if (!this._hubTicked) {
+        // onCreate is not guaranteed to run on every SDK, so the director slot is also claimed here.
+        this._hubTicked = true;
+        this._hubRegister();
+      }
+      // Transitions completing this frame publish one coalesced snapshot; the scope's flush also
+      // acts as a safety net for anything marked dirty outside an action.
+      this._hubAction("transition", () => this._tickBody());
+    }
+
+    _tickBody() {
       if (!this._ready) this._ready = true;  // set on first tick so the debugger knows C3 is fully initialised
       if (this._animatingLayers.size === 0) {
         // Keep ticking while per-object animations are still outstanding, purely so the watchdog
@@ -1853,7 +2050,9 @@ export default function (parentClass) {
       const finish = () => {
         if (fired) return;
         fired = true;
-        done();
+        // Completions can arrive at any time (tick, a companion's motion callback, Finish
+        // animation): stack changes they make are published at the end of this callback.
+        this._hubAction("transition", done);
       };
       let remaining = count;
       const signal = () => {
@@ -1878,6 +2077,8 @@ export default function (parentClass) {
       // be applied later (by "Finish animation") to the open screen. Cleared before anything here
       // can fire a trigger, so a close started synchronously from those triggers keeps its own.
       entry.pendingState = null;
+      // A popup's "closing" flag ends when anything supersedes its close (see _isPopupClosing).
+      if (entry.role === "popup") this._hubMarkDirty();
       this._lastChangedLayer = entry.name;
       this._trigger("OnLayerOpening");
 
@@ -1919,11 +2120,14 @@ export default function (parentClass) {
       superseded?.cancel?.();
     }
 
-    _runClosingTransition(entry, onClosed, isBackNav = false) {
-      return this._withSweepCache(() => this._runClosingTransitionInner(entry, onClosed, isBackNav));
+    // `onBarrier` receives this close's barrier as soon as it is armed, before anything (per-object
+    // animations, an instant completion) can run the close or start another transition.
+    _runClosingTransition(entry, onClosed, isBackNav = false, onBarrier = null) {
+      return this._withSweepCache(() => this._runClosingTransitionInner(entry, onClosed, isBackNav, onBarrier));
     }
 
-    _runClosingTransitionInner(entry, onClosed, isBackNav) {
+    _runClosingTransitionInner(entry, onClosed, isBackNav, onBarrier) {
+      if (entry.role === "popup") this._hubMarkDirty();
       this._lastChangedLayer = entry.name;
       this._trigger("OnLayerClosing");
 
@@ -1940,6 +2144,7 @@ export default function (parentClass) {
         this._trigger("OnLayerClosed");
       });
       entry.animBarrier = signal;
+      onBarrier?.(signal);
 
       const motionDone = this._motionDoneFor(entry, signal);
       for (const m of motions) {
@@ -1967,6 +2172,7 @@ export default function (parentClass) {
     // disarm its barrier so it cannot hide or re-show the layer later, and put back anything it
     // was holding (objects at the closed pose, suspended Anchor / cursor behaviours).
     _abandonTransition(entry) {
+      if (entry.role === "popup") this._hubMarkDirty();
       entry.animBarrier?.cancel?.();
       entry.animBarrier = null;
       if (entry.animating) this._completeAnim(entry);
@@ -2077,24 +2283,35 @@ export default function (parentClass) {
     }
 
     _actUntrackLayer(layerName) {
+      return this._hubAction("untrack", () => this._doUntrackLayer(layerName));
+    }
+
+    _doUntrackLayer(layerName) {
       const entry = this._getEntry(layerName);
       this._cancelDismissTimer(entry);
       // Wind back any displacement first — untracking mid-transition otherwise abandons the
       // objects wherever the animation had them, which for a slide means off-screen.
       if (entry) this._unwindInstanceTransforms(entry);
       this._animatingLayers.delete(layerName);
+      const stackSizes = this._focusStack.length + this._popupStack.length;
       this._focusStack = this._focusStack.filter(f => f.layerName !== layerName);
       this._popupStack = this._popupStack.filter(n => n !== layerName);
+      if (this._focusStack.length + this._popupStack.length !== stackSizes) this._hubMarkDirty();
       if (this._activeTooltip === layerName) this._activeTooltip = null;
       this._layers.delete(layerName);
     }
 
     _actUntrackAllLayers() {
+      return this._hubAction("untrack", () => this._doUntrackAllLayers());
+    }
+
+    _doUntrackAllLayers() {
       for (const entry of this._layers.values()) {
         this._cancelDismissTimer(entry);
         this._unwindInstanceTransforms(entry);
       }
       this._layers.clear();
+      if (this._focusStack.length > 0 || this._popupStack.length > 0) this._hubMarkDirty();
       this._focusStack = [];
       this._popupStack = [];
       this._activeTooltip = null;
@@ -2102,6 +2319,10 @@ export default function (parentClass) {
     }
 
     _actSetLayerState(layerName, state) {
+      return this._hubAction("setState", () => this._doSetLayerState(layerName, state));
+    }
+
+    _doSetLayerState(layerName, state) {
       const entry = this._getEntry(layerName);
       if (!entry) return;
 
@@ -2168,6 +2389,10 @@ export default function (parentClass) {
     }
 
     _actFocusLayer(layerName) {
+      return this._hubAction("push", () => this._doFocusLayer(layerName));
+    }
+
+    _doFocusLayer(layerName) {
       const entry = this._getEntry(layerName);
       if (!entry || entry.role !== "normal") {
         this._warnOnce(
@@ -2184,6 +2409,7 @@ export default function (parentClass) {
       const savedIndex = this._getSublayerIndex(containerAncestor);
 
       this._focusStack.push({ layerName, savedIndex, interactiveSnapshot: snapshot });
+      this._hubMarkDirty();
 
       const topNormal = this._getTopNormalSublayerIndex();
       this._moveSublayerToIndex(containerAncestor, topNormal);
@@ -2206,6 +2432,7 @@ export default function (parentClass) {
 
       this._runOpeningTransition(entry, () => {
         this._applyState(entry, "focused");
+        this._hubQueueReady(layerName);
         this._trigger("OnScreenShown");
         this._emitLayerStateChanged();
       });
@@ -2214,12 +2441,17 @@ export default function (parentClass) {
     }
 
     _actPopFocusStack() {
+      return this._hubAction("back", () => this._doPopFocusStack());
+    }
+
+    _doPopFocusStack() {
       if (this._focusStack.length === 0) {
         this._log("PopFocusStack: stack is empty");
         return;
       }
 
       const frame = this._focusStack.pop();
+      this._hubMarkDirty();
       const entry = this._getEntry(frame.layerName);
 
       this._lastUnfocusedLayer = frame.layerName;
@@ -2240,6 +2472,7 @@ export default function (parentClass) {
           this._restoreRuntimeTimescale(entry);
         }
         this._restoreInteractiveSnapshot(frame.interactiveSnapshot);
+        this._queueReadyForTopScreen();
         this._trigger("OnScreenHidden");
         this._trigger("OnLayerStateChanged");
         this._trigger("OnAnyLayerStateChanged");
@@ -2249,6 +2482,10 @@ export default function (parentClass) {
     }
 
     _actPopFocusToLayer(layerName) {
+      return this._hubAction("returnTo", () => this._doPopFocusToLayer(layerName));
+    }
+
+    _doPopFocusToLayer(layerName) {
       if (layerName === "") {
         while (this._focusStack.length > 0) this._actPopFocusStack();
         return;
@@ -2273,6 +2510,10 @@ export default function (parentClass) {
     }
 
     _actShowPopup(layerName) {
+      return this._hubAction("showPopup", () => this._doShowPopup(layerName));
+    }
+
+    _doShowPopup(layerName) {
       const entry = this._getEntry(layerName);
       if (!entry || entry.role !== "popup") {
         this._log(`ShowPopup: ${layerName} not found or not a popup-role layer`);
@@ -2285,6 +2526,8 @@ export default function (parentClass) {
 
       entry.prevState = entry.state;
       this._popupStack.push(layerName);
+      entry.popupTimed = false;
+      this._hubMarkDirty();
 
       this._markLastChanged(layerName, "visible");
 
@@ -2296,14 +2539,21 @@ export default function (parentClass) {
         entry.ref.isInteractive = true;
         this._setLayerCollisions(entry, true);
         entry.state = "visible";
+        this._hubQueueReady(layerName);
         this._trigger("OnPopupOpened");
         this._emitLayerStateChanged();
       });
     }
 
     _actHidePopup(layerName) {
+      return this._hubAction("hidePopup", () => this._doHidePopup(layerName));
+    }
+
+    _doHidePopup(layerName) {
       const entry = this._getEntry(layerName);
       if (!entry || entry.role !== "popup") return;
+      // Already closing: a second hide must not restart (or re-time) the close animation.
+      if (this._isPopupClosing(entry)) return;
 
       // Cancel any scheduled auto-dismiss
       this._cancelDismissTimer(entry);
@@ -2319,11 +2569,13 @@ export default function (parentClass) {
         entry.state       = "hidden";
         entry.prevState   = "visible";
         this._popupStack  = this._popupStack.filter(n => n !== layerName);
+        entry.popupTimed  = false;
+        this._hubMarkDirty();
         this._restoreRuntimeTimescale(entry);
         this._updateDimLayer();
         this._trigger("OnPopupClosed");
         this._emitLayerStateChanged();
-      });
+      }, false, (signal) => { entry.popupCloseSignal = signal; });
     }
 
     _actShowTooltip(layerName) {
@@ -2367,9 +2619,14 @@ export default function (parentClass) {
     }
 
     _actReplaceScreen(layerName) {
+      return this._hubAction("replace", () => this._doReplaceScreen(layerName));
+    }
+
+    _doReplaceScreen(layerName) {
       // Silently replace the current top screen without adding to history.
       if (this._focusStack.length > 0) {
         const frame = this._focusStack.pop();
+        this._hubMarkDirty();
         const old   = this._getEntry(frame.layerName);
         if (old?.ref) {
           const ancestor = this._getContainerDirectChild(old.ref);
@@ -2381,11 +2638,19 @@ export default function (parentClass) {
     }
 
     _actNavigateToScreenWithData(layerName, key, value) {
+      return this._hubAction("push", () => this._doNavigateToScreenWithData(layerName, key, value));
+    }
+
+    _doNavigateToScreenWithData(layerName, key, value) {
       this._actSetLayerData(layerName, key, value);
       this._actFocusLayer(layerName);
     }
 
     _actShowPopupFor(layerName, durationMs) {
+      return this._hubAction("showPopupTimed", () => this._doShowPopupFor(layerName, durationMs));
+    }
+
+    _doShowPopupFor(layerName, durationMs) {
       this._actShowPopup(layerName);
       const entry = this._getEntry(layerName);
       if (!entry) return;
@@ -2394,14 +2659,21 @@ export default function (parentClass) {
         entry.dismissTimer = null;
         this._actHidePopup(layerName);
       }, durationMs);
+      if (this._popupStack.includes(layerName)) entry.popupTimed = true;
+      this._hubMarkDirty();
     }
 
     _actNavigateBackToRoot() {
+      return this._hubAction("root", () => this._doNavigateBackToRoot());
+    }
+
+    _doNavigateBackToRoot() {
       if (this._focusStack.length <= 1) return;
 
       // Silently close all screens above the root without animation.
       while (this._focusStack.length > 1) {
         const frame = this._focusStack.pop();
+        this._hubMarkDirty();
         const entry = this._getEntry(frame.layerName);
         if (entry?.ref) {
           this._abandonTransition(entry);
@@ -2419,6 +2691,7 @@ export default function (parentClass) {
         const rootEntry = this._getEntry(rootFrame.layerName);
         if (rootEntry) this._applyState(rootEntry, "focused");
         this._lastChangedLayer = rootFrame.layerName;
+        if (rootEntry) this._hubQueueReady(rootFrame.layerName);
       }
 
       this._updateDimLayer();
@@ -2427,6 +2700,10 @@ export default function (parentClass) {
     }
 
     _actCloseAllPopups() {
+      return this._hubAction("closeAllPopups", () => this._doCloseAllPopups());
+    }
+
+    _doCloseAllPopups() {
       const snapshot = [...this._popupStack];
       for (const name of snapshot) {
         this._actHidePopup(name);
@@ -2434,6 +2711,10 @@ export default function (parentClass) {
     }
 
     _actCompleteTransition(layerName) {
+      return this._hubAction("finishAnimation", () => this._doCompleteTransition(layerName));
+    }
+
+    _doCompleteTransition(layerName) {
       const entry = this._getEntry(layerName);
       if (!entry) return;
 
@@ -2451,6 +2732,10 @@ export default function (parentClass) {
     }
 
     _actSkipAllAnimations() {
+      return this._hubAction("finishAnimation", () => this._doSkipAllAnimations());
+    }
+
+    _doSkipAllAnimations() {
       for (const name of [...this._animatingLayers]) {
         this._completeAnim(this._getEntry(name));
       }
@@ -2611,6 +2896,8 @@ export default function (parentClass) {
       this._layers.clear();
       this._focusStack    = [];
       this._popupStack    = o.popupStack    ?? [];
+      // Published by the "afterload" listener (or the enclosing scope), once everything has settled.
+      this._hubMarkDirty();
       this._activeTooltip = o.activeTooltip ?? null;
 
       for (const l of (o.layers ?? [])) {
