@@ -82,6 +82,6 @@
   "1.4.0.0": {
     "added": "- Shared UI hub publishing the screen/popup stack for UIForge (zero-config).",
     "changed": "",
-    "fixed": "- Closing an already-closing popup no longer restarts its animation."
+    "fixed": "- Closing an already-closing popup no longer restarts its animation.\nLoading a savegame made during a screen or popup transition left that screen non-interactive (or a closing popup stuck open); the load now finishes the transition and restores which screens take input."
   }
 }

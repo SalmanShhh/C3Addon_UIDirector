@@ -696,6 +696,73 @@ test("hub: CanGoBack and LastChanged* behave exactly as before", () => {
   assert(JSON.stringify(seen) === JSON.stringify(expected), `\n      got      ${JSON.stringify(seen)}\n      expected ${JSON.stringify(expected)}`);
 });
 
+// ── Savegames taken mid-transition (found by the c3cli editor tests) ────────────────
+
+// C3 restores each layer's saved isVisible / isInteractive itself; this mimics that before
+// "afterload" runs.
+function loadAsC3Would(save, w, layerSnapshot) {
+  w.inst._loadFromJson(save);
+  for (const [layer, saved] of layerSnapshot) { layer.isVisible = saved.isVisible; layer.isInteractive = saved.isInteractive; }
+  w.runtime._listeners.afterload?.forEach((cb) => cb());
+  return w;
+}
+function twoLayerWorld(n1, n2) {
+  const a = mkLayer(n1); const b = mkLayer(n2); const root = mkLayer("!UI", [a, b]);
+  const w = world({ props: P(0, 300), layers: [root], instances: [] });
+  return { ...w, a, b };
+}
+
+test("load: a screen saved while opening comes back focused and interactive", () => {
+  const w1 = twoLayerWorld("A", "B");
+  w1.inst._actTrackLayer("A", "normal", true, false);
+  w1.inst._actFocusLayer("A");
+  tick(w1.inst, 3); // mid-fade: A is not interactive yet
+  assert(w1.a.isInteractive === false, "precondition: A non-interactive mid-open");
+  const save = JSON.parse(JSON.stringify(w1.inst._saveToJson()));
+  const w2 = twoLayerWorld("A", "B");
+  loadAsC3Would(save, w2, [[w2.a, { isVisible: true, isInteractive: false }]]);
+  assert(w2.a.isInteractive === true, "A still non-interactive after load");
+  assert(w2.inst._layers.get("A").state === "focused", `state ${w2.inst._layers.get("A").state}`);
+});
+
+test("load: a screen saved while closing (Go back) leaves the one below interactive", () => {
+  const w1 = twoLayerWorld("A", "B");
+  w1.inst._actTrackLayer("A", "normal", true, false);
+  w1.inst._actTrackLayer("B", "normal", true, false);
+  w1.inst._actFocusLayer("A"); tick(w1.inst, 40);
+  w1.inst._actFocusLayer("B"); tick(w1.inst, 40);
+  w1.inst._actPopFocusStack(); tick(w1.inst, 3); // B mid-close, A still blocked by the modal snapshot
+  const save = JSON.parse(JSON.stringify(w1.inst._saveToJson()));
+  const w2 = twoLayerWorld("A", "B");
+  loadAsC3Would(save, w2, [[w2.a, { isVisible: true, isInteractive: false }], [w2.b, { isVisible: true, isInteractive: false }]]);
+  assert(w2.a.isInteractive === true, "A blocked after load");
+  // A finished Go back puts B back in the state it had before it was pushed.
+  const expected = save.layers.find((l) => l.name === "B").prevState;
+  assert(w2.inst._layers.get("B").state === expected, `B state ${w2.inst._layers.get("B").state}, expected ${expected}`);
+});
+
+test("load: a popup saved while closing is removed from the popup stack", () => {
+  const w1 = twoLayerWorld("S", "P");
+  w1.inst._actTrackLayer("S", "normal", true, false);
+  w1.inst._actTrackLayer("P", "popup", true, false);
+  w1.inst._actFocusLayer("S"); tick(w1.inst, 40);
+  w1.inst._actShowPopup("P"); tick(w1.inst, 40);
+  w1.inst._actHidePopup("P"); tick(w1.inst, 3);
+  const save = JSON.parse(JSON.stringify(w1.inst._saveToJson()));
+  const w2 = twoLayerWorld("S", "P");
+  loadAsC3Would(save, w2, [[w2.b, { isVisible: true, isInteractive: false }]]);
+  assert(!w2.inst._popupStack.includes("P"), `popup stack ${w2.inst._popupStack}`);
+  assert(w2.b.isVisible === false, "popup still visible");
+});
+
+test("load: a savegame taken with nothing animating records no pending settle", () => {
+  const w1 = twoLayerWorld("A", "B");
+  w1.inst._actTrackLayer("A", "normal", true, false);
+  w1.inst._actFocusLayer("A"); tick(w1.inst, 40);
+  const save = JSON.parse(JSON.stringify(w1.inst._saveToJson()));
+  assert(!save.pendingSettle, "no pending settle expected when idle");
+});
+
 // ── Run ────────────────────────────────────────────────────────────────────────────
 
 const quiet = console.log;

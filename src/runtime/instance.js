@@ -2764,6 +2764,7 @@ export default function (parentClass) {
       const layers = [];
       const collisions = [];
       const owners = [];
+      const transitions = [];
 
       // Suspended Anchor / cursor behaviours: C3 saves their disabled state, and after a load no
       // transition is running to hand control back. Covers layers whose tween has finished but
@@ -2798,10 +2799,37 @@ export default function (parentClass) {
             if (typeof inst?.uid === "number") collisions.push(inst.uid);
           }
         }
+
+        // The state this transition was heading for. C3 saves the layer as it is mid-way (an
+        // opening layer is non-interactive) and after a load no transition is left to finish
+        // it, so the load applies the end state instead.
+        if (this._animatingLayers.has(name)) {
+          const isPopup = this._popupStack.includes(name);
+          if (entry.animDir === "opening") {
+            const isScreen = this._focusStack.some((f) => f.layerName === name);
+            transitions.push({ name, target: isScreen ? "focused" : "visible", closingPopup: false });
+          } else if (entry.animDir === "closing") {
+            const target = entry.pendingState ?? (isPopup ? "hidden" : (entry.prevState ?? "hidden"));
+            transitions.push({ name, target, closingPopup: isPopup });
+          }
+        }
       }
 
-      if (!instances.length && !layers.length && !collisions.length && !owners.length) return null;
-      return { instances, layers, collisions, owners };
+      if (!instances.length && !layers.length && !collisions.length && !owners.length && !transitions.length) return null;
+      return { instances, layers, collisions, owners, transitions };
+    }
+
+    // After loading a savegame taken mid-transition, which screens take input follows from the
+    // stack, as pushing builds it: the top screen is interactive and a modal screen blocks the
+    // screens below it.
+    _restoreScreenInteractivity() {
+      let blocked = false;
+      for (let i = this._focusStack.length - 1; i >= 0; i--) {
+        const entry = this._layers.get(this._focusStack[i].layerName);
+        if (!entry?.ref) continue;
+        entry.ref.isInteractive = !blocked && entry.state !== "hidden" && entry.state !== "disabled";
+        if (entry.isModal) blocked = true;
+      }
     }
 
     // Instances may not exist yet while _loadFromJson() runs, which is why C3 documents
@@ -2830,6 +2858,24 @@ export default function (parentClass) {
         if (ref) ref.opacity = rec.opacity;
       }
 
+      // Transitions in flight when the game was saved end in their target state. Applied on
+      // both passes: the final one runs after C3 has restored the saved layer state.
+      let transitionsApplied = false;
+      for (const rec of pending.transitions ?? []) {
+        const entry = this._layers.get(rec.name);
+        if (!entry?.ref) continue;
+        this._applyState(entry, rec.target);
+        if (rec.closingPopup) {
+          const index = this._popupStack.indexOf(rec.name);
+          if (index >= 0) {
+            this._popupStack.splice(index, 1);
+            this._hubMarkDirty();
+          }
+        }
+        transitionsApplied = true;
+      }
+      if (transitionsApplied) this._restoreScreenInteractivity();
+
       for (const uid of pending.collisions ?? []) {
         const inst = typeof this.runtime.getInstanceByUid === "function"
           ? this.runtime.getInstanceByUid(uid)
@@ -2853,9 +2899,10 @@ export default function (parentClass) {
         this._log(`Settled ${settled} instance(s) and ${pending.layers?.length ?? 0} layer(s) left mid-transition by a savegame`);
       }
 
-      this._pendingSettle = isFinalPass || (unresolved.length === 0 && unresolvedOwners.length === 0)
+      const transitions = pending.transitions ?? [];
+      this._pendingSettle = isFinalPass || (unresolved.length === 0 && unresolvedOwners.length === 0 && transitions.length === 0)
         ? null
-        : { instances: unresolved, layers: [], collisions: [], owners: unresolvedOwners };
+        : { instances: unresolved, layers: [], collisions: [], owners: unresolvedOwners, transitions };
     }
 
     _saveToJson() {
