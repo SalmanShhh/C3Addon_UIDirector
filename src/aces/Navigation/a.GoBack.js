@@ -1,10 +1,10 @@
 export const config = {
   listName: "Go back",
-  displayText: "Go back to the previous screen",
+  displayText: "Go back",
   description:
-    "Returns to the previous screen, like a Back button. Pops the focus stack with animation; does nothing if the stack is empty. Use for the Escape key or back arrows.",
+    "Close the current screen and return to the one before it.",
   isAsync: false,
-  highlight: false,
+  highlight: true,
   isDeprecated: false,
   params: [],
 };

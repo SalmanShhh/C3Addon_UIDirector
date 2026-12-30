@@ -1,16 +1,16 @@
 export const config = {
-  listName: "Untrack",
-  displayText: "Untrack {0}",
+  listName: "Stop managing layer",
+  displayText: "Stop managing layer {0}",
   description:
-    "Stops UIDirector from managing a layer. Leave the name blank to untrack everything and clear all stacks.",
+    "Make UIDirector forget a layer, leaving it as it is now.",
   isAsync: false,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: 'The tracked layer to remove. Pass an empty string ("") to untrack all layers and reset every stack.',
+      name: "Layer",
+      desc: "The name of the layer. Leave blank (\"\") for all layers.",
       type: "string",
       initialValue: '""',
     },

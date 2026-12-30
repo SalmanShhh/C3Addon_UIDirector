@@ -5,27 +5,27 @@
     "plugins": {
       "salmanshh_uidirector": {
         "name": "UIDirector",
-        "description": "Layer-based UI manager with focus stack, popup system, animations, modal control, and collision management. Track any layer as a named screen, popup, or tooltip - then open, close, and navigate between them with simple actions.",
+        "description": "Turn layers into screens, popups, tooltips and HUDs. Go to a screen, go back, show a popup or pause the game with one action each, with opening and closing animations.",
         "help-url": "https://www.construct.net",
         "aceCategories": {
           "Layers": "Layers",
-          "Navigation": "Navigation",
-          "Popups_Tooltips": "Popups & Tooltips",
+          "Navigation": "Screens",
+          "Popups_Tooltips": "Popups & tooltips",
           "Setup": "Setup",
-          "Transitions": "Transitions & Events"
+          "Transitions": "Opening & closing"
         },
         "properties": {
           "uiContainerLayer": {
             "name": "UI Container Layer",
-            "desc": "Name of the group layer in your layout that contains all managed UI sublayers. Example: if your group layer is called \"UI\", enter \"UI\" here. Leave blank to search the whole layout."
+            "desc": "The layer that holds your screens, popups and tooltips as sub-layers. Leave blank to use the whole layout."
           },
           "groupTransitions": {
-            "name": "Transitions",
-            "desc": "Transition-related defaults."
+            "name": "Animation",
+            "desc": "The animation layers open and close with."
           },
           "defaultAnimType": {
             "name": "Default Animation",
-            "desc": "The default transition animation played when showing or hiding a layer. Can be overridden per-layer with the Set animation action.",
+            "desc": "The animation layers open and close with, unless Set up layer or Set animation picks another.",
             "items": {
               "fade": "Fade",
               "slideLeft": "Slide Left",
@@ -39,11 +39,11 @@
           },
           "defaultAnimDuration": {
             "name": "Default Duration (ms)",
-            "desc": "How long the default transition animation takes, in milliseconds. Example: 200 = a quick 0.2 second fade."
+            "desc": "How long the animation takes, in milliseconds. 1000 is one second."
           },
           "defaultAnimEasing": {
             "name": "Default Easing",
-            "desc": "The easing curve applied to the default animation. EaseOut feels snappy and responsive; EaseInOut feels smooth.",
+            "desc": "How the animation speeds up and slows down.",
             "items": {
               "linear": "Linear",
               "easeIn": "Ease In",
@@ -60,50 +60,50 @@
           },
           "anchorMode": {
             "name": "Anchored Objects",
-            "desc": "How slide and scale transitions treat objects with the Anchor behavior. \"Move with layer\" slides/scales them along with everything else; \"Stay in place\" keeps them where they are and animates only the objects attached to them.",
+            "desc": "What slide and scale animations do with objects that have the Anchor behavior. Stay in place animates only the objects attached to them.",
             "items": {
               "animate": "Move with layer",
               "hold": "Stay in place"
             }
           },
           "groupModalDim": {
-            "name": "Modal / Dim",
-            "desc": "Modal dim layer settings."
+            "name": "Dimming",
+            "desc": "Darken what is behind a screen or popup."
           },
           "dimLayer": {
             "name": "Dim Layer",
-            "desc": "Optional. The name of a layer inside your UI container to use as a dim/scrim overlay. UIDirector will show this layer at the set opacity whenever a modal screen or popup is active, and hide it when none are. Leave blank to disable."
+            "desc": "A layer to show behind the open popup or screen, usually filled with black. Leave blank for none."
           },
           "dimOpacity": {
             "name": "Dim Opacity",
-            "desc": "The opacity of the dim layer when it is active (0 = invisible, 1 = fully opaque). Default is 0.5 (50% semi-transparent). Only applies when Dim Layer is set; ignored otherwise."
+            "desc": "The opacity of the dim layer while it is shown."
           },
           "groupBehavior": {
-            "name": "Behavior",
-            "desc": "Global behavior settings."
+            "name": "Other",
+            "desc": "Other settings."
           },
           "persistAcrossLayouts": {
             "name": "Persist Across Layouts",
-            "desc": "If enabled, UIDirector remembers tracked layers and their states when the layout changes. Layer references are re-resolved on the new layout."
+            "desc": "Keep screens and popups open when the layout changes. When off, they close with the layout."
           },
           "debugMode": {
             "name": "Debug Mode",
-            "desc": "If enabled, UIDirector logs all operations to the browser console (F12 -> Console). Useful during development - turn off before release."
+            "desc": "Write what UIDirector does to the browser console (F12)."
           }
         },
         "actions": {
           "SetAnimation": {
             "list-name": "Set animation",
-            "display-text": "Set {0} animation {1}, {2} ms, {3}, mirror on back {4}",
-            "description": "Overrides the open/close animation for a single layer: type, duration, easing, and whether back-navigation mirrors the direction. Configure once; it plays automatically on every show and hide.",
+            "display-text": "Set {0} animation to {1} ({2} ms, {3}, reverse on back: {4})",
+            "description": "Set the animation a layer opens and closes with, instead of the default one.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to configure."
+                "name": "Layer",
+                "desc": "The name of a layer that is set up."
               },
               "type": {
-                "name": "Animation type",
-                "desc": "The transition animation to play when this layer opens or closes.",
+                "name": "Animation",
+                "desc": "The animation to play when the layer opens and closes.",
                 "items": {
                   "fade": "Fade",
                   "slideLeft": "Slide Left",
@@ -121,7 +121,7 @@
               },
               "easing": {
                 "name": "Easing",
-                "desc": "The easing curve applied to the animation.",
+                "desc": "How the animation speeds up and slows down.",
                 "items": {
                   "linear": "Linear",
                   "easeIn": "Ease In",
@@ -137,34 +137,49 @@
                 }
               },
               "mirrorOnBack": {
-                "name": "Mirror on back",
-                "desc": "When true, the closing animation plays in the opposite direction on back-navigation (slide/scale reverse). Ignored for fade and none."
+                "name": "Reverse on back",
+                "desc": "Slide or scale the other way when going back."
               }
             }
           },
           "SetData": {
-            "list-name": "Set data",
-            "display-text": "Set {0} data {1} = {2}",
-            "description": "Stores a custom key/value on a tracked layer. Read it back with the LayerData expression. Use to attach context like a selected item ID to a screen.",
+            "list-name": "Set layer data",
+            "display-text": "Set {0} data {1} to {2}",
+            "description": "Store a value on a layer. Read it with the LayerData expression.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to store data on."
+                "name": "Layer",
+                "desc": "The name of a layer that is set up."
               },
               "key": {
                 "name": "Key",
-                "desc": "The data key to store."
+                "desc": "The name of the value."
               },
               "value": {
                 "name": "Value",
-                "desc": "The value to store under the key."
+                "desc": "The value to store."
+              }
+            }
+          },
+          "SetGameTimeScale": {
+            "list-name": "Set game time scale while open",
+            "display-text": "Set game time scale to {1} while {0} is open",
+            "description": "Pause or slow the game while a screen or popup is open. The time scale is put back when it closes.",
+            "params": {
+              "layerName": {
+                "name": "Layer",
+                "desc": "The name of the screen or popup's layer."
+              },
+              "timeScale": {
+                "name": "Time scale",
+                "desc": "0 pauses the game, 1 is normal speed. Use -1 to leave the time scale alone."
               }
             }
           },
           "SetInputEnabled": {
             "list-name": "Set input enabled",
             "display-text": "Set {0} input enabled: {1}",
-            "description": "Toggles a layer's interactivity (isInteractive) without changing its visuals. Use to temporarily block buttons during an animation or loading.",
+            "description": "Deprecated. Use the System action Set layer interactive, or Set visible: Disabled instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -177,17 +192,17 @@
             }
           },
           "SetLayerState": {
-            "list-name": "Set layer state",
-            "display-text": "Set {0} to {1}",
-            "description": "Changes a layer directly to visible, hidden, or disabled, playing the layer's animation. Use to show or hide a HUD element or grey out a panel without touching the focus stack.",
+            "list-name": "Set visible",
+            "display-text": "Set {0} {1}",
+            "description": "Show, hide or disable a layer that is always there, like a HUD. For screens and popups use Go to screen and Show popup.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to change."
+                "name": "Layer",
+                "desc": "The name of a layer that is set up."
               },
               "state": {
-                "name": "State",
-                "desc": "Visible (shown + interactive), Hidden (not shown), or Disabled (shown but input blocked).",
+                "name": "Visibility",
+                "desc": "Disabled keeps the layer visible but ignores clicks and touches on it.",
                 "items": {
                   "visible": "Visible",
                   "hidden": "Hidden",
@@ -197,24 +212,74 @@
             }
           },
           "SetModal": {
-            "list-name": "Set modal",
-            "display-text": "Set {0} blocks other screens: {1}",
-            "description": "Sets whether a screen blocks input on all other screens while it is active. Use to make fullscreen menus modal.",
+            "list-name": "Set block input behind",
+            "display-text": "Set {0} block input behind: {1}",
+            "description": "Set whether an open screen stops the other screens from being clicked. On by default.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked normal-role layer to modify."
+                "name": "Layer",
+                "desc": "The name of a layer that is set up."
               },
               "modal": {
-                "name": "Blocks others",
-                "desc": "True = make all other screens non-interactive while this one is active (restored on close). False = leave them unchanged."
+                "name": "Block input",
+                "desc": "Whether the screens behind ignore clicks and touches."
+              }
+            }
+          },
+          "SetTagAnimation": {
+            "list-name": "Set animation by tag",
+            "display-text": "Set animation of layers tagged {0} to {1} ({2} ms, {3}, reverse on back: {4})",
+            "description": "Set the animation of every layer with a tag. Layers with an animation of their own keep it.",
+            "params": {
+              "tags": {
+                "name": "Tags",
+                "desc": "The tag from Set up layer. With several, separated by spaces, a layer needs all of them. Leave blank (\"\") for every layer."
+              },
+              "type": {
+                "name": "Animation",
+                "desc": "The animation to play when a layer opens and closes.",
+                "items": {
+                  "fade": "Fade",
+                  "slideLeft": "Slide Left",
+                  "slideRight": "Slide Right",
+                  "slideUp": "Slide Up",
+                  "slideDown": "Slide Down",
+                  "none": "None (instant)",
+                  "scaleDown": "Scale Down",
+                  "scaleUp": "Scale Up"
+                }
+              },
+              "durationMs": {
+                "name": "Duration (ms)",
+                "desc": "How long the animation takes, in milliseconds."
+              },
+              "easing": {
+                "name": "Easing",
+                "desc": "How the animation speeds up and slows down.",
+                "items": {
+                  "linear": "Linear",
+                  "easeIn": "Ease In",
+                  "easeOut": "Ease Out",
+                  "easeInOut": "Ease In Out",
+                  "quadraticOut": "Quadratic Out",
+                  "quarticOut": "Quartic Out",
+                  "exponentialOut": "Exponential Out",
+                  "circularOut": "Circular Out",
+                  "backOut": "Back Out",
+                  "elasticOut": "Elastic Out",
+                  "bounceOut": "Bounce Out"
+                }
+              },
+              "mirrorOnBack": {
+                "name": "Reverse on back",
+                "desc": "Slide or scale the other way when going back."
               }
             }
           },
           "SetTimescale": {
             "list-name": "Set timescale",
             "display-text": "Set {0} timescale: objects {1}, game-while-open {2}",
-            "description": "Controls playback speed tied to a layer. Objects timescale changes the speed of every object on the layer now (1 = normal, 0 = frozen, -1 = no change). Game-while-open is stored and auto-applied to the whole game when this layer opens, then restored on close (-1 = off). Pass 1 / 1 to clear. Tip: objects 1 + game-while-open 0 keeps the menu animated while the game freezes behind it.",
+            "description": "Deprecated. Use Set game time scale while open instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -231,48 +296,48 @@
             }
           },
           "SyncCollisions": {
-            "list-name": "Sync collisions",
-            "display-text": "Set {0} collision sync: {1}",
-            "description": "Enables or disables automatic collision syncing on a layer: when on, object collisions are disabled while the layer is hidden/disabled and restored when it shows. Use to stop invisible UI from blocking game clicks.",
+            "list-name": "Set collisions off when hidden",
+            "display-text": "Set {0} collisions off when hidden: {1}",
+            "description": "Set whether objects on the layer stop colliding while it is hidden, disabled or behind another screen.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to configure."
+                "name": "Layer",
+                "desc": "The name of a layer that is set up."
               },
               "enabled": {
-                "name": "Enabled",
-                "desc": "True = automatically manage collisionsEnabled on instances. False = leave collision states unchanged."
+                "name": "Collisions off",
+                "desc": "Whether to turn collisions off while the layer is hidden."
               }
             }
           },
           "GoBack": {
             "list-name": "Go back",
-            "display-text": "Go back to the previous screen",
-            "description": "Returns to the previous screen, like a Back button. Pops the focus stack with animation; does nothing if the stack is empty. Use for the Escape key or back arrows.",
+            "display-text": "Go back",
+            "description": "Close the current screen and return to the one before it.",
             "params": {}
           },
           "GoToFirstScreen": {
             "list-name": "Go to first screen",
-            "display-text": "Reset to the first screen",
-            "description": "Clears the navigation history and returns to the root (first) screen. Use for a 'Main Menu' shortcut from deep inside nested menus.",
+            "display-text": "Go to first screen",
+            "description": "Close every screen except the first one that was opened.",
             "params": {}
           },
           "GoToScreen": {
             "list-name": "Go to screen",
             "display-text": "Go to screen {0} ({1})",
-            "description": "Navigates to a screen. Push remembers the current screen so the player can go back; Replace swaps without remembering; Return to unwinds the history back to this screen.",
+            "description": "Open a screen. The current screen stays in the back history unless it is replaced.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The name of the screen layer to go to."
+                "name": "Layer",
+                "desc": "The name of the screen's layer."
               },
               "mode": {
                 "name": "Mode",
-                "desc": "Push = remember the current screen (default navigation). Replace = swap the current screen without adding to history. Return to = pop back to this screen if it is in history.",
+                "desc": "Open on top: Go back returns to the current screen. Replace: closes the current screen first. Go back to it: closes every screen opened after it.",
                 "items": {
-                  "push": "Push (remember current)",
-                  "replace": "Replace (don't remember)",
-                  "returnto": "Return to (unwind to this screen)"
+                  "push": "Open on top",
+                  "replace": "Replace current screen",
+                  "returnto": "Go back to it"
                 }
               }
             }
@@ -280,7 +345,7 @@
           "GoToScreenWithData": {
             "list-name": "Go to screen with data",
             "display-text": "Go to screen {0}, set {1} = {2}",
-            "description": "Stores a key/value on the target screen and then navigates to it (Push). Read the value back with the LayerData expression. Use to pass context like a selected item into the screen.",
+            "description": "Deprecated. Use Set layer data followed by Go to screen instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -296,10 +361,21 @@
               }
             }
           },
+          "HidePopup": {
+            "list-name": "Hide popup or tooltip",
+            "display-text": "Hide popup {0}",
+            "description": "Hide a popup, a tooltip or the notifications of a layer.",
+            "params": {
+              "layerName": {
+                "name": "Layer",
+                "desc": "The name of the layer. Leave blank (\"\") to hide all of them."
+              }
+            }
+          },
           "Popup": {
             "list-name": "Popup",
             "display-text": "{0} popup {1} (for {2} ms)",
-            "description": "Shows or hides a popup overlay above the current screen. Show timed auto-dismisses after the given milliseconds; Hide all closes every open popup. Duration is only used by Show timed.",
+            "description": "Deprecated. Use Show popup and Hide popup instead.",
             "params": {
               "mode": {
                 "name": "Mode",
@@ -321,10 +397,44 @@
               }
             }
           },
+          "ShowNotification": {
+            "list-name": "Show notification",
+            "display-text": "Show notification {0} with text {1} for {2} seconds",
+            "description": "Show a message that leaves by itself. Several at once stack up. The game stays playable.",
+            "params": {
+              "layerName": {
+                "name": "Layer",
+                "desc": "The name of the layer that holds the look of one notification."
+              },
+              "text": {
+                "name": "Text",
+                "desc": "The message to show in the layer's Text object."
+              },
+              "seconds": {
+                "name": "Seconds",
+                "desc": "How long to show it for. Use 0 to keep it until it is hidden."
+              }
+            }
+          },
+          "ShowPopup": {
+            "list-name": "Show popup or tooltip",
+            "display-text": "Show popup {0} for {1} seconds (0 = until hidden)",
+            "description": "Show a popup or tooltip in front of everything else. Showing a tooltip hides the previous one.",
+            "params": {
+              "layerName": {
+                "name": "Layer",
+                "desc": "The name of the popup or tooltip's layer."
+              },
+              "seconds": {
+                "name": "Seconds",
+                "desc": "How long to show it for. Use 0 to keep it open until it is hidden."
+              }
+            }
+          },
           "Tooltip": {
             "list-name": "Tooltip",
             "display-text": "{0} tooltip {1}",
-            "description": "Shows or hides a tooltip. Only one tooltip is visible at a time — showing a new one hides the previous. Hide active hides whichever tooltip is currently showing.",
+            "description": "Deprecated. Use Show popup and Hide popup instead.",
             "params": {
               "mode": {
                 "name": "Mode",
@@ -344,7 +454,7 @@
           "SetupLayer": {
             "list-name": "Setup layer",
             "display-text": "Setup {0} as {1}",
-            "description": "Registers a layer with UIDirector as a screen, popup, or tooltip with sensible defaults. Call once at the start for each UI layer you want to manage.",
+            "description": "Deprecated. Use Set up layer instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -364,7 +474,7 @@
           "SetupLayerAdvanced": {
             "list-name": "Setup layer (advanced)",
             "display-text": "Setup {0} as {1}, modal {2}, sync collisions {3}",
-            "description": "Registers a layer with full control over modal blocking and collision syncing. Use when the defaults from Setup layer are not what you want.",
+            "description": "Deprecated. Use Set up layer, Set block input behind and Set collisions off when hidden instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -392,7 +502,7 @@
           "SetupLayerWithTransition": {
             "list-name": "Setup layer with transition",
             "display-text": "Setup {0} as {1} with {2}, {3} ms, {4}, mirror on back {5}",
-            "description": "Registers a layer and gives it its own open/close animation in one step. Any option left as Use plugin default follows the matching Transitions property.",
+            "description": "Deprecated. Use Set up layer and Set animation instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -451,24 +561,65 @@
             }
           },
           "Untrack": {
-            "list-name": "Untrack",
-            "display-text": "Untrack {0}",
-            "description": "Stops UIDirector from managing a layer. Leave the name blank to untrack everything and clear all stacks.",
+            "list-name": "Stop managing layer",
+            "display-text": "Stop managing layer {0}",
+            "description": "Make UIDirector forget a layer, leaving it as it is now.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to remove. Pass an empty string (\"\") to untrack all layers and reset every stack."
+                "name": "Layer",
+                "desc": "The name of the layer. Leave blank (\"\") for all layers."
+              }
+            }
+          },
+          "UseLayerAs": {
+            "list-name": "Set up layer",
+            "display-text": "Set up layer {0} as {1} (animation: {2}, tags: {3})",
+            "description": "Choose what a layer is used for and hide it until it is opened. Use on start of layout.",
+            "params": {
+              "layerName": {
+                "name": "Layer",
+                "desc": "The name of the layer."
+              },
+              "role": {
+                "name": "Use as",
+                "desc": "Screen: opened with Go to screen. Popup and Tooltip: opened with Show popup. HUD: visible from the start. Notification: the look of one message, copied by Show notification.",
+                "items": {
+                  "screen": "Screen",
+                  "popup": "Popup",
+                  "tooltip": "Tooltip",
+                  "hud": "HUD (always visible)",
+                  "notification": "Notification"
+                }
+              },
+              "animation": {
+                "name": "Animation",
+                "desc": "The animation to play when the layer opens and closes. Default uses the one set for its tags, or the plugin properties. Tooltips do not animate.",
+                "items": {
+                  "useDefault": "Default",
+                  "fade": "Fade",
+                  "slideLeft": "Slide Left",
+                  "slideRight": "Slide Right",
+                  "slideUp": "Slide Up",
+                  "slideDown": "Slide Down",
+                  "none": "None (instant)",
+                  "scaleDown": "Scale Down",
+                  "scaleUp": "Scale Up"
+                }
+              },
+              "tags": {
+                "name": "Tags",
+                "desc": "Optional. Tags for Set animation by tag, separated by spaces."
               }
             }
           },
           "FinishAnimation": {
-            "list-name": "Finish animation",
-            "display-text": "Finish animation on {0}",
-            "description": "Instantly completes a layer's running transition (and any per-object animations). Leave the name blank to finish every running animation at once. Use to skip transitions on a fast-forward or skip button.",
+            "list-name": "Skip animation",
+            "display-text": "Skip animation of {0}",
+            "description": "Jump to the end of an opening or closing animation.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer whose animation to finish. Pass an empty string (\"\") to finish all running animations."
+                "name": "Layer",
+                "desc": "The name of the layer. Leave blank (\"\") for any layer."
               }
             }
           }
@@ -477,7 +628,7 @@
           "LayerAcceptsInput": {
             "list-name": "Layer accepts input",
             "display-text": "Layer {0} accepts input",
-            "description": "True when the layer's isInteractive is on (it accepts clicks and touches). Use to guard button logic so it only runs when the layer is interactive.",
+            "description": "Deprecated. Use Is in state: Accepting input instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -488,7 +639,7 @@
           "LayerBlocksOthers": {
             "list-name": "Layer blocks other screens",
             "display-text": "Layer {0} blocks other screens",
-            "description": "True when this layer is modal (blocks input on all other screens while active). Use to decide whether a dimmed overlay should appear.",
+            "description": "Deprecated. Use Is in state: Blocking input behind instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -499,7 +650,7 @@
           "LayerIsAnimating": {
             "list-name": "Layer is animating",
             "display-text": "Layer {0} is animating",
-            "description": "True while a layer is playing its show/hide transition animation. Use to disable buttons until the screen finishes sliding in.",
+            "description": "Deprecated. Use Is in state: Animating instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -508,22 +659,28 @@
             }
           },
           "LayerIsInState": {
-            "list-name": "Layer is in state",
-            "display-text": "Layer {0} is in state {1}",
-            "description": "True when a layer's current state matches the chosen one. Use to check a layer before acting on it.",
+            "list-name": "Is in state",
+            "display-text": "{0} is {1}",
+            "description": "Check the state of a layer.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to check."
+                "name": "Layer",
+                "desc": "The name of a layer that is set up."
               },
               "state": {
                 "name": "State",
-                "desc": "The state to check against.",
+                "desc": "Fully open: visible and not animating. In back history: a screen that is open, in front or not.",
                 "items": {
                   "visible": "Visible",
                   "hidden": "Hidden",
                   "disabled": "Disabled",
-                  "focused": "Focused"
+                  "focused": "Current screen",
+                  "ready": "Fully open",
+                  "animating": "Animating",
+                  "interactive": "Accepting input",
+                  "inhistory": "In back history",
+                  "blocking": "Blocking input behind",
+                  "setup": "Set up"
                 }
               }
             }
@@ -531,7 +688,7 @@
           "LayerIsReady": {
             "list-name": "Layer is ready",
             "display-text": "Layer {0} is ready",
-            "description": "True when a layer is visible or focused AND not mid-animation. Use to only allow button clicks once a screen has fully appeared.",
+            "description": "Deprecated. Use Is in state: Fully open instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -540,43 +697,43 @@
             }
           },
           "LayerIsVisible": {
-            "list-name": "Layer is visible",
-            "display-text": "Layer {0} is visible",
-            "description": "True when the layer and all its parents are visible (includes disabled layers). Use to check if a HUD or panel is currently on screen.",
+            "list-name": "Is open",
+            "display-text": "{0} is open",
+            "description": "True if a screen, popup, tooltip or other layer is visible, or shows a notification.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to check."
+                "name": "Layer",
+                "desc": "The name of a layer that is set up."
               }
             }
           },
           "CanGoBack": {
             "list-name": "Can go back",
             "display-text": "Can go back",
-            "description": "True when there is a previous screen to return to. Use to show or hide a Back button. UIForge checks this before driving back-navigation.",
+            "description": "True while any screen is open, including the first. For a Back button, compare ScreenCount to 1 instead.",
             "params": {}
           },
           "NoScreensOpen": {
             "list-name": "No screens are open",
             "display-text": "No screens are open",
-            "description": "True when the focus stack is empty. Use to detect when the player has backed out of all menus.",
+            "description": "Deprecated. Use ScreenCount = 0 instead.",
             "params": {}
           },
           "ScreenIsActive": {
-            "list-name": "Screen is the active screen",
-            "display-text": "Screen {0} is the active screen",
-            "description": "True when this screen is on top of the focus stack. Use to show controls that only appear on a specific screen.",
+            "list-name": "Is current screen",
+            "display-text": "{0} is current screen",
+            "description": "True if the screen is the one in front.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The screen to check."
+                "name": "Layer",
+                "desc": "The name of the screen's layer."
               }
             }
           },
           "ScreenIsInHistory": {
             "list-name": "Screen is in navigation history",
             "display-text": "Screen {0} is in navigation history",
-            "description": "True when this screen appears anywhere in the focus stack. Use to avoid navigating to a screen that is already open.",
+            "description": "Deprecated. Use Is in state: In back history instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -587,7 +744,7 @@
           "OnScreenHidden": {
             "list-name": "On screen hidden",
             "display-text": "On screen {0} hidden",
-            "description": "Triggers when a screen leaves the focus stack (e.g. after Go back). Use PreviousScreen inside. Good for resuming music or cleaning up after leaving a screen.",
+            "description": "Deprecated. Use On closed instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -598,7 +755,7 @@
           "OnScreenShown": {
             "list-name": "On screen shown",
             "display-text": "On screen {0} shown",
-            "description": "Triggers when a screen becomes the active screen. Use FocusedLayer / PreviousScreen inside. Good for playing a sound or starting an intro effect.",
+            "description": "Deprecated. Use On opened instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -607,21 +764,21 @@
             }
           },
           "AnyPopupVisible": {
-            "list-name": "Any popup is visible",
-            "display-text": "Any popup is visible",
-            "description": "True when one or more popups are open. Use to dim the background or block input while a dialog is showing.",
+            "list-name": "Is any popup open",
+            "display-text": "Any popup is open",
+            "description": "True if one or more popups are open.",
             "params": {}
           },
           "TooltipIsVisible": {
             "list-name": "A tooltip is visible",
             "display-text": "A tooltip is visible",
-            "description": "True when a tooltip is currently showing. Use to suppress other hover effects while a tooltip is up.",
+            "description": "Deprecated. Use ActiveTooltip ≠ \"\" instead.",
             "params": {}
           },
           "OnPopupClosed": {
             "list-name": "On popup closed",
             "display-text": "On popup {0} closed",
-            "description": "Triggers when a popup hides. Use to check the player's choice after a confirmation dialog.",
+            "description": "Deprecated. Use On closed instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -632,7 +789,7 @@
           "OnPopupOpened": {
             "list-name": "On popup opened",
             "display-text": "On popup {0} opened",
-            "description": "Triggers when a popup becomes visible. Use TopPopup inside. Good for playing a sound or dimming the background.",
+            "description": "Deprecated. Use On opened instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -643,7 +800,7 @@
           "LayerIsTracked": {
             "list-name": "Layer is tracked",
             "display-text": "Layer {0} is tracked",
-            "description": "True if UIDirector is managing this layer. Use as a safety check before calling other actions on it.",
+            "description": "Deprecated. Use Is in state: Set up instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -654,61 +811,61 @@
           "OnAnyLayerStateChanged": {
             "list-name": "On any layer state changed",
             "display-text": "On any layer state changed",
-            "description": "Triggers whenever any layer changes state. Use with LastChangedLayer and LastChangedState for global UI tracking. Companion addons poll these to follow the active screen.",
+            "description": "Deprecated. Use On state changed with a blank layer instead.",
             "params": {}
           },
           "OnLayerClosed": {
-            "list-name": "On layer closed",
-            "display-text": "On layer {0} closed",
-            "description": "Triggers after a layer finishes its closing animation. A safe point to clean up or stop timers once the layer is fully gone.",
+            "list-name": "On closed",
+            "display-text": "On {0} closed",
+            "description": "Triggered when a layer is fully closed, after its animation.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The layer to watch."
+                "name": "Layer",
+                "desc": "The name of the layer. Leave blank (\"\") for any layer."
               }
             }
           },
           "OnLayerClosing": {
-            "list-name": "On layer closing",
-            "display-text": "On layer {0} closing",
-            "description": "Triggers when a layer starts its closing animation. Good for fading out music or starting a parallel exit effect.",
+            "list-name": "On closing",
+            "display-text": "On {0} closing",
+            "description": "Triggered when a screen, popup or other layer starts to close.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The layer to watch."
+                "name": "Layer",
+                "desc": "The name of the layer. Leave blank (\"\") for any layer."
               }
             }
           },
           "OnLayerOpened": {
-            "list-name": "On layer opened",
-            "display-text": "On layer {0} opened",
-            "description": "Triggers after a layer finishes its opening animation. A safe point to enable controls or start effects once the layer is fully visible.",
+            "list-name": "On opened",
+            "display-text": "On {0} opened",
+            "description": "Triggered when a layer is fully open, after its animation.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The layer to watch."
+                "name": "Layer",
+                "desc": "The name of the layer. Leave blank (\"\") for any layer."
               }
             }
           },
           "OnLayerOpening": {
-            "list-name": "On layer opening",
-            "display-text": "On layer {0} opening",
-            "description": "Triggers when a layer starts its opening animation. Use LayerAnimProgress / LayerAnimDirection inside. Good for starting music or parallel intro effects.",
+            "list-name": "On opening",
+            "display-text": "On {0} opening",
+            "description": "Triggered when a screen, popup or other layer starts to open.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The layer to watch."
+                "name": "Layer",
+                "desc": "The name of the layer. Leave blank (\"\") for any layer."
               }
             }
           },
           "OnLayerStateChanged": {
-            "list-name": "On layer state changed",
-            "display-text": "On layer {0} state changed",
-            "description": "Triggers after a specific layer finishes changing state. Use LayerState / PreviousLayerState inside. Good for logic that depends on the final state.",
+            "list-name": "On state changed",
+            "display-text": "On {0} state changed",
+            "description": "Triggered when a layer's state changes. Use LastChangedLayer and LastChangedState to see what changed.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The layer to watch for state changes."
+                "name": "Layer",
+                "desc": "The name of the layer. Leave blank (\"\") for any layer."
               }
             }
           }
@@ -716,41 +873,41 @@
         "expressions": {
           "LayerData": {
             "translated-name": "LayerData",
-            "description": "Returns a stored custom value from a layer by key, or empty. Use to read data set with Set data or Go to screen with data.",
+            "description": "A value stored with Set layer data, or an empty string if there is none.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to query."
+                "name": "Layer",
+                "desc": "The name of the layer."
               },
               "key": {
                 "name": "Key",
-                "desc": "The key name to retrieve."
+                "desc": "The name of the value."
               }
             }
           },
           "LayerRole": {
             "translated-name": "LayerRole",
-            "description": "Returns a layer's role: 'normal', 'popup', 'tooltip', or empty if untracked. Use for debug displays or role-specific logic.",
+            "description": "What the layer was set up as: \"normal\" for a screen or HUD, \"popup\", \"tooltip\" or \"notification\".",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to query."
+                "name": "Layer",
+                "desc": "The name of the layer."
               }
             }
           },
           "LayerState": {
             "translated-name": "LayerState",
-            "description": "Returns a layer's current state: 'visible', 'hidden', 'disabled', 'focused', or empty if untracked. Use for debug displays or conditional logic.",
+            "description": "The state of the layer: \"visible\", \"hidden\", \"disabled\", or \"focused\" for the current screen.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to query."
+                "name": "Layer",
+                "desc": "The name of the layer."
               }
             }
           },
           "PreviousLayerState": {
             "translated-name": "PreviousLayerState",
-            "description": "Returns the state a layer was in before its last change, or empty. Use to restore a layer after a temporary change.",
+            "description": "The state the layer was in before its last change.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -760,42 +917,47 @@
           },
           "CurrentScreen": {
             "translated-name": "CurrentScreen",
-            "description": "Returns the name of the active screen, or empty if none. Use for screen-specific logic or debug displays.",
+            "description": "The name of the current screen, or an empty string if no screen is open.",
             "params": {}
           },
           "FocusedLayer": {
             "translated-name": "FocusedLayer",
-            "description": "Returns the name of the active (focused) screen, or empty if none. Alias of CurrentScreen. Polled alongside LastChangedLayer by companion addons.",
+            "description": "Deprecated. Use CurrentScreen instead.",
             "params": {}
           },
           "FocusStackDepth": {
             "translated-name": "FocusStackDepth",
-            "description": "How many screens are currently in the focus stack. 0 = none, 1 = one screen, 2+ = deeper. Use for breadcrumbs or depth indicators.",
+            "description": "Deprecated. Use ScreenCount instead.",
             "params": {}
           },
           "PreviousScreen": {
             "translated-name": "PreviousScreen",
-            "description": "Returns the name of the screen directly below the active one in the stack, or empty. Use for breadcrumbs or 'Back to X' button labels.",
+            "description": "The name of the screen that Go back returns to, or an empty string if there is none.",
+            "params": {}
+          },
+          "ScreenCount": {
+            "translated-name": "ScreenCount",
+            "description": "The number of screens open. Above 1 means there is a screen to go back to.",
             "params": {}
           },
           "ActiveTooltip": {
             "translated-name": "ActiveTooltip",
-            "description": "Returns the name of the visible tooltip, or empty if none. Use for custom logic based on which tooltip is showing.",
+            "description": "The name of the tooltip being shown, or an empty string if there is none.",
             "params": {}
           },
           "TopPopup": {
             "translated-name": "TopPopup",
-            "description": "Returns the name of the topmost open popup, or empty if none. Use to check which dialog the player is looking at.",
+            "description": "The name of the popup in front, or an empty string if no popup is open.",
             "params": {}
           },
           "CountTrackedLayers": {
             "translated-name": "CountTrackedLayers",
-            "description": "Returns the total number of layers currently tracked by UIDirector. Use with GetTrackedLayerByIndex in a Repeat loop to iterate all tracked layers.",
+            "description": "The number of layers that are set up.",
             "params": {}
           },
           "GetTrackedLayerByIndex": {
             "translated-name": "GetTrackedLayerByIndex",
-            "description": "Returns the name of a tracked layer at the given zero-based index. Use with CountTrackedLayers in a Repeat loop to iterate all tracked layers.",
+            "description": "The name of a layer that is set up, by its zero-based index.",
             "params": {
               "index": {
                 "name": "Index",
@@ -805,17 +967,17 @@
           },
           "LastChangedLayer": {
             "translated-name": "LastChangedLayer",
-            "description": "Returns the name of the layer whose state most recently changed. Use inside state-changed triggers to know which layer fired the event. Polled by companion addons to follow the active screen.",
+            "description": "The name of the layer that last opened, closed or changed. Use it in the triggers of this category.",
             "params": {}
           },
           "LastChangedState": {
             "translated-name": "LastChangedState",
-            "description": "Returns the new state of the most recently changed layer. Use inside state-changed triggers to react differently to 'hidden' vs 'visible'. Polled by companion addons.",
+            "description": "The state that layer changed to, such as \"focused\", \"visible\" or \"hidden\".",
             "params": {}
           },
           "LayerAnimDirection": {
             "translated-name": "LayerAnimDirection",
-            "description": "Returns a layer's animation direction: 'opening', 'closing', or empty. Use to play different sounds based on whether a screen is coming in or going out.",
+            "description": "Deprecated. Use On opening and On closing instead.",
             "params": {
               "layerName": {
                 "name": "Layer name",
@@ -825,11 +987,11 @@
           },
           "LayerAnimProgress": {
             "translated-name": "LayerAnimProgress",
-            "description": "Returns a layer's animation progress from 0 to 1 (0 if idle). Use to sync custom effects like fading music with a screen's transition.",
+            "description": "How far the layer's animation has played, from 0 to 1.",
             "params": {
               "layerName": {
-                "name": "Layer name",
-                "desc": "The tracked layer to query."
+                "name": "Layer",
+                "desc": "The name of the layer."
               }
             }
           }

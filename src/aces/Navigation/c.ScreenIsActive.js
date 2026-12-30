@@ -1,8 +1,8 @@
 export const config = {
-  listName: "Screen is the active screen",
-  displayText: "Screen {0} is the active screen",
+  listName: "Is current screen",
+  displayText: "{0} is current screen",
   description:
-    "True when this screen is on top of the focus stack. Use to show controls that only appear on a specific screen.",
+    "True if the screen is the one in front.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
@@ -10,8 +10,8 @@ export const config = {
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The screen to check.",
+      name: "Layer",
+      desc: "The name of the screen's layer.",
       type: "string",
       initialValue: '""',
     },

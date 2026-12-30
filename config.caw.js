@@ -15,7 +15,7 @@ export const author = "SalmanShh";
 export const website = "https://www.construct.net";
 export const documentation = "https://www.construct.net";
 export const description =
-  "Layer-based UI manager with focus stack, popup system, animations, modal control, and collision management. Track any layer as a named screen, popup, or tooltip - then open, close, and navigate between them with simple actions.";
+  "Turn layers into screens, popups, tooltips and HUDs. Go to a screen, go back, show a popup or pause the game with one action each, with opening and closing animations.";
 export const category = ADDON_CATEGORY.OTHER;
 
 export const hasDomside = false;
@@ -41,10 +41,10 @@ export const files = {
 // Display names for ACE categories (folder name -> display name)
 export const aceCategories = {
   Setup: "Setup",
-  Navigation: "Navigation",
+  Navigation: "Screens",
   Layers: "Layers",
-  Popups_Tooltips: "Popups & Tooltips",
-  Transitions: "Transitions & Events",
+  Popups_Tooltips: "Popups & tooltips",
+  Transitions: "Opening & closing",
 };
 
 export const info = {
@@ -99,21 +99,21 @@ export const properties = [
     type: PROPERTY_TYPE.TEXT,
     id: "uiContainerLayer",
     name: "UI Container Layer",
-    desc: 'Name of the group layer in your layout that contains all managed UI sublayers. Example: if your group layer is called "UI", enter "UI" here. Leave blank to search the whole layout.',
+    desc: "The layer that holds your screens, popups and tooltips as sub-layers. Leave blank to use the whole layout.",
     options: { initialValue: "UI" },
   },
   {
     type: PROPERTY_TYPE.GROUP,
     id: "groupTransitions",
-    name: "Transitions",
-    desc: "Transition-related defaults.",
+    name: "Animation",
+    desc: "The animation layers open and close with.",
     options: {},
   },
   {
     type: PROPERTY_TYPE.COMBO,
     id: "defaultAnimType",
     name: "Default Animation",
-    desc: "The default transition animation played when showing or hiding a layer. Can be overridden per-layer with the Set animation action.",
+    desc: "The animation layers open and close with, unless Set up layer or Set animation picks another.",
     options: {
       initialValue: "fade",
       items: [
@@ -132,14 +132,14 @@ export const properties = [
     type: PROPERTY_TYPE.INTEGER,
     id: "defaultAnimDuration",
     name: "Default Duration (ms)",
-    desc: "How long the default transition animation takes, in milliseconds. Example: 200 = a quick 0.2 second fade.",
+    desc: "How long the animation takes, in milliseconds. 1000 is one second.",
     options: { initialValue: 200, minValue: 0 },
   },
   {
     type: PROPERTY_TYPE.COMBO,
     id: "defaultAnimEasing",
     name: "Default Easing",
-    desc: "The easing curve applied to the default animation. EaseOut feels snappy and responsive; EaseInOut feels smooth.",
+    desc: "How the animation speeds up and slows down.",
     options: {
       initialValue: "easeOut",
       items: [
@@ -161,7 +161,7 @@ export const properties = [
     type: PROPERTY_TYPE.COMBO,
     id: "anchorMode",
     name: "Anchored Objects",
-    desc: "How slide and scale transitions treat objects with the Anchor behavior. \"Move with layer\" slides/scales them along with everything else; \"Stay in place\" keeps them where they are and animates only the objects attached to them.",
+    desc: "What slide and scale animations do with objects that have the Anchor behavior. Stay in place animates only the objects attached to them.",
     options: {
       initialValue: "hold",
       items: [
@@ -173,43 +173,43 @@ export const properties = [
   {
     type: PROPERTY_TYPE.GROUP,
     id: "groupModalDim",
-    name: "Modal / Dim",
-    desc: "Modal dim layer settings.",
+    name: "Dimming",
+    desc: "Darken what is behind a screen or popup.",
     options: {},
   },
   {
     type: PROPERTY_TYPE.TEXT,
     id: "dimLayer",
     name: "Dim Layer",
-    desc: "Optional. The name of a layer inside your UI container to use as a dim/scrim overlay. UIDirector will show this layer at the set opacity whenever a modal screen or popup is active, and hide it when none are. Leave blank to disable.",
+    desc: "A layer to show behind the open popup or screen, usually filled with black. Leave blank for none.",
     options: { initialValue: "" },
   },
   {
     type: PROPERTY_TYPE.PERCENT,
     id: "dimOpacity",
     name: "Dim Opacity",
-    desc: "The opacity of the dim layer when it is active (0 = invisible, 1 = fully opaque). Default is 0.5 (50% semi-transparent). Only applies when Dim Layer is set; ignored otherwise.",
+    desc: "The opacity of the dim layer while it is shown.",
     options: { initialValue: 0.5 },
   },
   {
     type: PROPERTY_TYPE.GROUP,
     id: "groupBehavior",
-    name: "Behavior",
-    desc: "Global behavior settings.",
+    name: "Other",
+    desc: "Other settings.",
     options: {},
   },
   {
     type: PROPERTY_TYPE.CHECK,
     id: "persistAcrossLayouts",
     name: "Persist Across Layouts",
-    desc: "If enabled, UIDirector remembers tracked layers and their states when the layout changes. Layer references are re-resolved on the new layout.",
+    desc: "Keep screens and popups open when the layout changes. When off, they close with the layout.",
     options: { initialValue: false },
   },
   {
     type: PROPERTY_TYPE.CHECK,
     id: "debugMode",
     name: "Debug Mode",
-    desc: "If enabled, UIDirector logs all operations to the browser console (F12 -> Console). Useful during development - turn off before release.",
+    desc: "Write what UIDirector does to the browser console (F12).",
     options: { initialValue: false },
   },
 ];

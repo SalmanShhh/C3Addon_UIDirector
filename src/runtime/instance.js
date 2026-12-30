@@ -3,6 +3,7 @@ import AddonTypeMap from "../../template/addonTypeMap.js";
 import { PROPERTY_TYPE } from "../../template/enums.js";
 import VERSION from "../../version.js";
 import { getUIHub } from "./uiHub.js";
+import { Notifications } from "./notifications.js";
 
 // _getInitProperties() returns values BY POSITION, and layout-only rows (group headers, info
 // rows, links) carry no value — so they are absent from that array and every property after a
@@ -114,13 +115,14 @@ export default function (parentClass) {
       this._lastChangedState   = "";
       this._lastFocusedLayer   = "";
       this._lastUnfocusedLayer = "";
-      this._containerRef       = null;
       this._dimLayerRef        = null;
       this._lastViewport       = null;
       this._pendingSettle      = null;
       // Behaviour -> { kind, n }: how many in-flight transitions have a behaviour suspended, so
       // nested layers transitioning together only hand control back when the LAST one finishes.
       this._ownerSuspendCounts = new Map();
+      this._anchorChecks       = new Map();   // Anchor behaviours just switched on again, see _checkAnchors
+      this._tagRules           = [];          // Set animation by tag, oldest first
       this._lastTickMs         = undefined;
       this._sweepCache         = null;
 
@@ -134,6 +136,7 @@ export default function (parentClass) {
       this._hubReleased        = false;
       this._hubTicked          = false;
       this._runtimeListeners   = [];
+      this._runtimeReady       = false;
       this._hubApi = {
         "getSnapshot": () => this._buildHubSnapshot("query"),
         "goBack": () => {
@@ -145,62 +148,116 @@ export default function (parentClass) {
         "screenDepth": () => this._focusStack.length,
       };
       this._hubRegister();
+      this._initRuntime();
     }
 
     // ─────────────────────────────────────────────────────────
-    // onCreate - called by C3 after the instance is fully set up.
-    // Safe to access this.runtime, layout, and layer APIs here.
+    // Runtime setup, run once as soon as this.runtime is available. Construct does not call
+    // onCreate() on plugin instances, so the constructor and the first tick both try it.
     // ─────────────────────────────────────────────────────────
     onCreate() {
-      // Unconditional, once per run, and deliberately not behind Debug Mode: it identifies which
-      // build of the addon C3 actually loaded (C3 caches by id+version, so a stale install can
-      // silently shadow a rebuild) and shows the properties as they were resolved. If this line
-      // is absent from the console, the runtime code below never ran at all.
-      console.log(
-        `[UIDirector] v${VERSION} loaded — container:"${this._getProperty("uiContainerLayer")}" ` +
+      this._initRuntime();
+    }
+
+    _initRuntime() {
+      if (this._runtimeReady) return;
+      let runtime = null;
+      try { runtime = this.runtime; } catch { /* not available yet */ }
+      if (!runtime) return;
+      this._runtimeReady = true;
+
+      this._log(
+        `v${VERSION} loaded — container:"${this._getProperty("uiContainerLayer")}" ` +
         `anim:${this._getProperty("defaultAnimType")}/${this._getProperty("defaultAnimDuration")}ms/` +
-        `${this._getProperty("defaultAnimEasing")} anchored:${this._getProperty("anchorMode")} ` +
-        `debug:${this._debug ? "on" : "off"}`
+        `${this._getProperty("defaultAnimEasing")} anchored:${this._getProperty("anchorMode")}`
       );
 
-      this._containerRef = this._resolveContainer();
-
-      // Clear the cached dim layer ref on layout change so _resolveDimLayer()
-      // fetches a fresh reference from the new layout (IsSingleGlobal stale-ref gotcha).
-      this._addRuntimeListener("beforelayout", () => {
-        this._dimLayerRef = null;
-      });
+      // This object outlives layouts, but every layout has its own layer objects.
+      this._addRuntimeListener("beforeanylayoutend", () => this._onLayoutEnd());
+      this._addRuntimeListener("beforeanylayoutstart", () => this._onLayoutStart());
 
       // Fires after _loadFromJson() with every instance created, which is the only point where
-      // getInstanceByUid() can resolve a savegame's instances. Guarded: C3 rejects unknown event
-      // names, and an exception here would abort the rest of onCreate() — the savegame settle is
-      // not worth losing container resolution or state restoration over.
-      try {
-        this._addRuntimeListener("afterload", () => {
-          this._settlePendingSettle(true);
-          // The loaded stacks, published once everything has settled.
-          this._hubAction("load", () => this._hubMarkDirty());
-        });
-      } catch (e) {
-        this._log(`Could not listen for "afterload" (${e?.message ?? e}) — savegame settling falls back to load time`);
-      }
-
-      // A new layout means a new set of layers: let followers resync. Guarded like "afterload".
-      try {
-        this._addRuntimeListener("afteranylayoutstart", () => {
-          this._hubAction("layoutStart", () => this._hubMarkDirty());
-        });
-      } catch (e) {
-        this._log(`Could not listen for "afteranylayoutstart" (${e?.message ?? e})`);
-      }
-
-      this._hubAction("create", () => {
-        if (this._getProperty("persistAcrossLayouts")) {
-          const saved = globalThis.__uimanager_state;
-          if (saved) this._loadFromJson(saved);
-        }
-        this._hubRegister();
+      // getInstanceByUid() can resolve a savegame's instances.
+      this._addRuntimeListener("afterload", () => {
+        this._settlePendingSettle();
+        for (const entry of this._layers.values()) entry.notifications?.afterLoad();
+        // The loaded stacks, published once everything has settled.
+        this._hubAction("load", () => this._hubMarkDirty());
       });
+
+      // A new layout means a new set of layers: let followers resync.
+      this._addRuntimeListener("afteranylayoutstart", () => {
+        this._hubAction("layoutStart", () => this._hubMarkDirty());
+      });
+    }
+
+    // Runs while the old layout's objects still exist, so animated objects can be put back.
+    _onLayoutEnd() {
+      this._hubAction("layoutEnd", () => {
+        for (const entry of this._layers.values()) entry.notifications?.clear();
+        if (this._getProperty("persistAcrossLayouts")) {
+          this._doSkipAllAnimations();
+          return;
+        }
+
+        // Screens and popups close with their layout. Undo game time scales newest first, so a
+        // pause menu left open does not leave the next layout paused.
+        const open = [...this._focusStack.map((f) => f.layerName), ...this._popupStack];
+        for (const name of open.reverse()) {
+          const entry = this._getEntry(name);
+          if (entry) this._restoreRuntimeTimescale(entry);
+        }
+        for (const entry of this._layers.values()) {
+          this._cancelDismissTimer(entry);
+          this._abandonTransition(entry);
+          this._unblockBehind(entry);
+          entry.popupTimed = false;
+        }
+        if (open.length > 0) this._hubMarkDirty();
+        this._focusStack = [];
+        this._popupStack = [];
+        this._activeTooltip = null;
+      });
+    }
+
+    // Layers are matched by name, so a layer set up on one layout works on the next one too.
+    _onLayoutStart() {
+      this._dimLayerRef = null;
+      const persist = this._getProperty("persistAcrossLayouts");
+      const containerName = this._getProperty("uiContainerLayer");
+      const container = (containerName ? this.runtime.layout.getLayer(containerName) : null) ?? this._getLayoutRootContainer();
+      for (const entry of this._layers.values()) {
+        const ref = this._resolveLayerInGroup(entry.name, container);
+        const isNew = !!ref && ref !== entry.ref;
+        entry.absent = !ref;
+        if (!ref) continue;
+        entry.ref = ref;
+        if (entry.role === "notification") {
+          this._applyState(entry, "visible");
+          this._prepareNotifications(entry);
+          continue;
+        }
+        if (persist) {
+          if (isNew) {
+            const interactive = entry.state === "visible" || entry.state === "focused";
+            entry.ref.isVisible = entry.state !== "hidden";
+            entry.ref.isInteractive = interactive && entry.role !== "tooltip";
+          }
+        } else {
+          entry.state = entry.ref.isVisible ? "visible" : "hidden";
+          entry.prevState = entry.state;
+        }
+      }
+      if (persist) {
+        const exists = (name) => this._getEntry(name)?.absent === false;
+        this._focusStack = this._focusStack.filter((f) => exists(f.layerName));
+        this._popupStack = this._popupStack.filter(exists);
+        if (this._activeTooltip !== null && !exists(this._activeTooltip)) this._activeTooltip = null;
+        this._restoreScreenInteractivity();
+        this._hubMarkDirty();
+      }
+      this._syncCollisions();
+      this._updateDimLayer();
     }
 
     _addRuntimeListener(eventName, callback) {
@@ -445,13 +502,8 @@ export default function (parentClass) {
     // Layer resolution helpers
     // ─────────────────────────────────────────────────────────
 
-    _resolveContainer() {
-      return this._getContainerRef();
-    }
-
     // Always returns a fresh container reference from the current layout.
-    // Use this instead of this._containerRef anywhere Z-order or sublayer iteration is needed.
-    _getContainerRef() {
+    _getContainerRef(quiet = false) {
       const name = this._getProperty("uiContainerLayer");
       // Blank = search the whole layout, as the UI Container Layer property documents.
       if (name === null || name === undefined || String(name).trim() === "") {
@@ -459,12 +511,12 @@ export default function (parentClass) {
       }
       const ref = this.runtime.layout.getLayer(name);
       if (!ref) {
-        this._warnOnce(
+        if (!quiet) this._warnOnce(
           `container:${name}`,
-          `UI container layer "${name}" does not exist on layout "${this.runtime.layout.name}". ` +
-          `Set the UI Container Layer property to the name of your group layer, or clear it to search the whole layout.`
+          `There is no layer named "${name}" (the UI Container Layer property) on layout "${this.runtime.layout.name}", ` +
+          `so the whole layout is searched instead.`
         );
-        return null;
+        return this._getLayoutRootContainer();
       }
       return ref;
     }
@@ -514,7 +566,7 @@ export default function (parentClass) {
 
     _resolveLayer(name) {
       // Always resolve from the current layout — handles IsSingleGlobal layout changes
-      // and avoids stale _containerRef references after a layout switch.
+      // and avoids stale references after a layout switch.
       const containerRef = this._getContainerRef();
       if (!containerRef) return null;
 
@@ -558,7 +610,7 @@ export default function (parentClass) {
       if (this._dimLayerRef) return this._dimLayerRef;
       const name = this._getProperty("dimLayer");
       if (!name || name === "") return null;
-      const ref = this._resolveLayer(name);
+      const ref = this._resolveLayerInGroup(name, this._getContainerRef(true));
       if (ref) {
         this._dimLayerRef = ref;
         ref.isVisible     = false;
@@ -572,7 +624,8 @@ export default function (parentClass) {
       const dimRef = this._resolveDimLayer();
       if (!dimRef) return;
 
-      const hasPopup = this._popupStack.length > 0;
+      const popupName = this._popupStack.findLast((name) => !this._getEntry(name)?.isToast);
+      const hasPopup = popupName !== undefined;
       const topFrame = this._focusStack.at(-1);
       const topEntry = topFrame ? this._getEntry(topFrame.layerName) : null;
       const hasFocusedModal = !!topEntry?.isModal;
@@ -580,6 +633,10 @@ export default function (parentClass) {
       const shouldDim = hasPopup || hasFocusedModal;
       dimRef.isVisible  = shouldDim;
       dimRef.opacity  = shouldDim ? (this._getProperty("dimOpacity") ?? 0.5) : 1;
+
+      // Directly behind whatever it is dimming the rest for.
+      const front = hasPopup ? this._getEntry(popupName) : topEntry;
+      if (shouldDim && front?.ref) this._moveSublayerNextTo(dimRef, front.ref, "below");
     }
 
     // ─────────────────────────────────────────────────────────
@@ -639,12 +696,25 @@ export default function (parentClass) {
       }
     }
 
+    // A layer's own animation comes first, then its tags, then the plugin properties.
     _getAnimConfig(entry) {
+      const rule = this._getTagRule(entry);
       return {
-        type:     entry.animType     ?? this._getProperty("defaultAnimType"),
-        duration: entry.animDuration ?? this._getProperty("defaultAnimDuration"),
-        easing:   entry.animEasing   ?? this._getProperty("defaultAnimEasing"),
+        type:     entry.animType     ?? rule?.type     ?? this._getProperty("defaultAnimType"),
+        duration: entry.animDuration ?? rule?.duration ?? this._getProperty("defaultAnimDuration"),
+        easing:   entry.animEasing   ?? rule?.easing   ?? this._getProperty("defaultAnimEasing"),
+        mirrorOnBack: entry.mirrorOnBack ?? rule?.mirrorOnBack ?? false,
       };
+    }
+
+    // Tags are written as one text, separated by spaces. Upper and lower case do not matter.
+    _parseTags(tags) {
+      return [...new Set(String(tags ?? "").toLowerCase().split(/\s+/).filter(Boolean))].sort();
+    }
+
+    // The newest animation chosen for a tag this layer has. A rule without tags is for every layer.
+    _getTagRule(entry) {
+      return this._tagRules.findLast((rule) => rule.tags.every((tag) => entry.tags.includes(tag)));
     }
 
     _applyEasing(t, easing) {
@@ -846,6 +916,9 @@ export default function (parentClass) {
       // Tracked apart from the "held" sets: these instances ARE animating, just under their own
       // behaviour rather than this transition, so they must not count as "nothing to animate".
       const selfAnimated = new Set();
+      // Self-animating instances and everything below them in the hierarchy that moves or resizes
+      // with them. Parents come first in `candidates`, so one lookup at the direct parent is enough.
+      const movedBySelfAnimated = new Set();
       // Instances that must be held against parent-to-child propagation, not just left unwritten.
       const pinned = new Map();
       for (const inst of candidates) {
@@ -855,8 +928,12 @@ export default function (parentClass) {
         const selfAnimating = this._selfAnimatingBehavior(inst);
         if (selfAnimating) {
           selfAnimated.add(`${this._describeInstance(inst)} (${selfAnimating.behaviorType?.name ?? "own open/close"})`);
+          movedBySelfAnimated.add(inst);
           continue;
         }
+        const parent = typeof inst.getParent === "function" ? inst.getParent() : null;
+        const followsSelfAnimated = movedBySelfAnimated.has(parent) && this._followsParent(inst);
+        if (followsSelfAnimated) movedBySelfAnimated.add(inst);
         // Position owners ARE animated - they slide and scale with the layer and settle at their
         // resting position - but only when their clamp can actually be switched off for the
         // duration (see _suspendPositionOwners). An owner recognised only by NAME, with no
@@ -886,7 +963,10 @@ export default function (parentClass) {
           if (this._hasAncestorIn(inst, map)) pinned.set(inst, { uid: inst.uid });
           continue;
         }
-        const parent = typeof inst.getParent === "function" ? inst.getParent() : null;
+        // C3 already carries this one along with its self-animating ancestor. That ancestor has
+        // started its animation by now, often from zero size, so the values read here would be the
+        // shrunken ones - and writing those back would leave a button's label invisible for good.
+        if (followsSelfAnimated) continue;
         map.set(inst, this._makeTransformBase(inst, parent, map.has(parent)));
       }
 
@@ -920,6 +1000,13 @@ export default function (parentClass) {
       }
       entry.animPinned = pinned;
       return map;
+    }
+
+    // True when moving or resizing the parent moves or resizes this instance too.
+    _followsParent(inst) {
+      const opts = typeof inst.getHierarchyOpts === "function" ? inst.getHierarchyOpts() : null;
+      if (!opts) return true;
+      return !!(opts.transformX || opts.transformY || opts.transformWidth || opts.transformHeight);
     }
 
     _describeInstance(inst) {
@@ -1022,7 +1109,7 @@ export default function (parentClass) {
           const rec = counts.get(b) ?? { kind, n: 0 };
           rec.n++;
           counts.set(b, rec);
-          suspended.push({ b, kind, uid: inst.uid, key });
+          suspended.push({ b, kind, inst, uid: inst.uid, key });
           names.add(kind === "enabled" ? "Anchor" : (b.behaviorType?.name ?? key));
         }
       }
@@ -1033,16 +1120,51 @@ export default function (parentClass) {
       return suspended;
     }
 
+    // Construct's Anchor measures where its object belongs when it is switched on, and takes the
+    // object's position as a position in the unresized layout. In a window of another size the
+    // object is at its anchored position by then, so the distance would be added a second time,
+    // and once more with every transition. Remember where the object belongs and correct it once
+    // Anchor has shown how far it moves it.
+    _enableAnchor(b, inst) {
+      this._anchorChecks.set(b, { inst, uid: inst.uid, x: inst.x, y: inst.y, width: inst.width, height: inst.height });
+      b.isEnabled = true;
+      this._setTicking(true);
+    }
+
+    // Runs right after behaviours have ticked, so nothing is drawn in the wrong place.
+    _checkAnchors() {
+      if (this._anchorChecks.size === 0) return;
+      const moved = [];
+      for (const [b, home] of this._anchorChecks) {
+        const { inst } = home;
+        if (!b.isEnabled || this.runtime.getInstanceByUid?.(home.uid) !== inst) continue;
+        const dx = inst.x - home.x, dy = inst.y - home.y;
+        const dw = inst.width - home.width, dh = inst.height - home.height;
+        if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dw), Math.abs(dh)) < REBASE_EPSILON_PX) continue;
+        moved.push({ b, inst, home, dx, dy, dw, dh });
+      }
+      this._anchorChecks.clear();
+      const place = (inst, x, y, w, h) => { inst.x = x; inst.y = y; inst.width = w; inst.height = h; };
+      // Parents first: moving one moves its children, which are placed after it.
+      moved.sort((a, c) => this._hierarchyDepth(a.inst) - this._hierarchyDepth(c.inst));
+      for (const { b, inst, home, dx, dy, dw, dh } of moved) {
+        b.isEnabled = false;
+        place(inst, home.x - dx, home.y - dy, home.width - dw, home.height - dh);
+        b.isEnabled = true;
+        place(inst, home.x, home.y, home.width, home.height);
+      }
+    }
+
     _resumePositionOwners(entry) {
       const suspended = entry?.animSuspendedOwners;
       if (!suspended || suspended.length === 0) return;
       entry.animSuspendedOwners = null;
-      for (const { b, kind } of suspended) {
+      for (const { b, kind, inst } of suspended) {
         const rec = this._ownerSuspendCounts.get(b);
         if (!rec) continue;
         if (--rec.n > 0) continue;              // another transition still needs it suspended
         this._ownerSuspendCounts.delete(b);
-        if (kind === "enabled") b.isEnabled = true;
+        if (kind === "enabled") this._enableAnchor(b, inst);
         else this._setOwnerControl(b, true);
       }
     }
@@ -1405,7 +1527,7 @@ export default function (parentClass) {
 
       // Compute effective animation type (mirrored for back-navigation if toggled)
       let effectiveType = config.type;
-      if (isBackNav && entry.mirrorOnBack && dir === "closing") {
+      if (isBackNav && config.mirrorOnBack && dir === "closing") {
         effectiveType = this._mirrorAnimType(effectiveType);
       }
       entry.animEffectiveType = effectiveType;
@@ -1580,35 +1702,49 @@ export default function (parentClass) {
       entry.state = state;
     }
 
+    // "Set collisions off when hidden". Turning off remembers which objects had collisions on, so
+    // that something that was off on purpose is never turned on.
     _setLayerCollisions(entry, enabled) {
       if (!entry.manageCollisions) return;
-
-      if (!enabled) {
-        // Save only the instances that currently have collisions on, then disable them.
-        // This ensures we never re-enable something that was intentionally off.
-        const toDisable = this._getAllInstancesOnLayer(entry.ref).filter(
-          inst => typeof inst.collisionsEnabled === "boolean" && inst.collisionsEnabled
-        );
-        entry._savedCollisions = new Set(toDisable);
-        for (const inst of toDisable) {
-          inst.collisionsEnabled = false;
-        }
-      } else {
-        // Re-enable only the instances we previously disabled.
-        // Intersect with currently live instances to guard against instances destroyed in the interim.
-        if (entry._savedCollisions) {
-          const live = new Set(this._getAllInstancesOnLayer(entry.ref));
-          for (const inst of entry._savedCollisions) {
-            if (live.has(inst) && typeof inst.collisionsEnabled === "boolean") {
-              inst.collisionsEnabled = true;
-            }
-          }
-          entry._savedCollisions = null;
-        }
-        // If no saved state: do nothing — instances already have their intended state.
+      if (enabled) {
+        if (!this._isCoveredByScreen(entry)) this._giveBackCollisions(entry);
+        return;
       }
+      // Added to what is already remembered: closing turns them off more than once.
+      entry._savedCollisions ??= new Set();
+      for (const inst of this._getAllInstancesOnLayer(entry.ref)) {
+        if (inst.isCollisionEnabled !== true) continue;
+        entry._savedCollisions.add(inst);
+        inst.isCollisionEnabled = false;
+      }
+      this._log(`Collisions off: ${entry.name}`);
+    }
 
-      this._log(`Collisions ${enabled ? "on" : "off"}: ${entry.name}`);
+    _giveBackCollisions(entry) {
+      const saved = entry?._savedCollisions;
+      if (!saved) return;
+      entry._savedCollisions = null;
+      const live = new Set(this._getAllInstancesOnLayer(entry.ref));
+      for (const inst of saved) if (live.has(inst)) inst.isCollisionEnabled = true;
+      this._log(`Collisions on: ${entry.name}`);
+    }
+
+    // True for a screen or HUD that is behind an open screen which blocks input behind it.
+    _isCoveredByScreen(entry) {
+      if (entry.role !== "normal") return false;
+      const index = this._focusStack.findLastIndex((f) => f.layerName === entry.name);
+      return this._focusStack.slice(index + 1).some((f) => this._getEntry(f.layerName)?.isModal);
+    }
+
+    // For when the layers in front changed: every layer that is not opening or closing gets the
+    // collisions that belong to its state.
+    _syncCollisions() {
+      for (const entry of this._layers.values()) {
+        if (!entry.manageCollisions || entry.absent || !entry.ref || this._isInTransition(entry)) continue;
+        // A layer that was already hidden when it was set up is recorded as "visible", so ask it too.
+        const open = entry.ref.isVisible && (entry.state === "visible" || entry.state === "focused");
+        this._setLayerCollisions(entry, open && !this._isCoveredByScreen(entry));
+      }
     }
 
     // Every instance on a layer, including all sublayers when layerRef is a group layer.
@@ -1698,7 +1834,7 @@ export default function (parentClass) {
     // ─────────────────────────────────────────────────────────
 
     _actSetLayerTimescale(layerName, instanceTimescale, runtimeTimescale) {
-      const entry = this._getEntry(layerName);
+      const entry = this._getEntryOrWarn(layerName, "Set time scale");
       if (!entry) return;
       if (instanceTimescale >= 0) {
         for (const instance of this._getAllInstancesOnLayer(entry.ref)) {
@@ -1708,6 +1844,16 @@ export default function (parentClass) {
       }
       entry.runtimeTimescale = runtimeTimescale < 0 ? null : runtimeTimescale;
       this._log(`Runtime timescale override: ${entry.runtimeTimescale ?? "none"} on layer: ${layerName}`);
+    }
+
+    // Game time scale while a screen or popup is open. Negative = leave the game's time scale alone.
+    _actSetGameTimeScale(layerName, timeScale) {
+      const entry = this._getEntryOrWarn(layerName, "Set game time scale while open");
+      if (!entry) return;
+      const isOpen = this._isOpen(layerName);
+      if (isOpen) this._restoreRuntimeTimescale(entry);
+      entry.runtimeTimescale = timeScale < 0 ? null : timeScale;
+      if (isOpen) this._applyRuntimeTimescale(entry);
     }
 
     _actResetLayerTimescale(layerName) {
@@ -1751,53 +1897,43 @@ export default function (parentClass) {
       return -1;
     }
 
-    _getContainerLayerCount() {
-      const containerRef = this._getContainerRef();
-      if (!containerRef) return 0;
-      return this._getDirectSublayers(containerRef).length;
+    // Brings a layer in front of every other layer in `names` that it is currently behind.
+    _raiseSublayerAbove(ref, names) {
+      const child = this._getContainerDirectChild(ref);
+      let topRef = null;
+      let max = this._getSublayerIndex(child);
+      for (const name of names) {
+        const other = this._getEntry(name);
+        if (!other?.ref) continue;
+        const otherChild = this._getContainerDirectChild(other.ref);
+        const index = this._getSublayerIndex(otherChild);
+        if (index > max) { max = index; topRef = otherChild; }
+      }
+      if (topRef) this._moveSublayerNextTo(child, topRef, "above");
     }
 
-    _getContainerTopIndex() {
-      return this._getContainerLayerCount() - 1;
+    _screenNames() {
+      return [...this._layers.values()].filter((e) => e.role === "normal" && !e.absent).map((e) => e.name);
     }
 
-    _getTopNormalSublayerIndex() {
-      let max = 0;
-      for (const entry of this._layers.values()) {
-        if (entry.role === "normal" && entry.ref) {
-          const ancestor = this._getContainerDirectChild(entry.ref);
-          max = Math.max(max, this._getSublayerIndex(ancestor));
-        }
-      }
-      return max;
-    }
-
-    _getTopPopupSublayerIndex() {
-      if (this._popupStack.length === 0) {
-        return this._getTopNormalSublayerIndex() + 1;
-      }
-      let max = 0;
-      for (const name of this._popupStack) {
-        const entry = this._getEntry(name);
-        if (entry?.ref) {
-          const ancestor = this._getContainerDirectChild(entry.ref);
-          max = Math.max(max, this._getSublayerIndex(ancestor));
-        }
-      }
-      return max;
+    _moveSublayerNextTo(ref, otherRef, where) {
+      const child = this._getContainerDirectChild(ref);
+      const other = this._getContainerDirectChild(otherRef);
+      const from = this._getSublayerIndex(child);
+      const to = this._getSublayerIndex(other);
+      if (from < 0 || to < 0 || from === to) return;
+      if (from === to + (where === "above" ? 1 : -1)) return;   // already there
+      const layout = this.runtime.layout;
+      if (typeof layout.moveLayer === "function") layout.moveLayer(child, other, where);
+      else this._log("WARNING: layout.moveLayer not available - layers keep their editor order");
     }
 
     _moveSublayerToIndex(ref, targetIndex) {
-      if (typeof this.runtime.layout.moveLayerToIndex === "function") {
-        this.runtime.layout.moveLayerToIndex(ref, targetIndex);
-        return;
-      }
-      const containerRef = this._getContainerRef();
-      if (containerRef && typeof containerRef.moveLayerToIndex === "function") {
-        containerRef.moveLayerToIndex(ref, targetIndex);
-        return;
-      }
-      this._log("WARNING: moveLayerToIndex not available - Z-order reordering disabled");
+      const siblings = this._getDirectSublayers(this._getContainerRef());
+      const from = siblings.indexOf(ref);
+      const to = Math.min(Math.max(targetIndex, 0), siblings.length - 1);
+      if (from < 0 || from === to) return;
+      this._moveSublayerNextTo(ref, siblings[to], from < to ? "above" : "below");
     }
 
     // ─────────────────────────────────────────────────────────
@@ -1807,7 +1943,7 @@ export default function (parentClass) {
     _snapshotInteractive() {
       const snap = new Map();
       for (const entry of this._layers.values()) {
-        if (entry.role === "normal") {
+        if (entry.role === "normal" && !entry.absent) {
           snap.set(entry.name, entry.ref?.isInteractive ?? false);
         }
       }
@@ -1819,6 +1955,7 @@ export default function (parentClass) {
         const entry = this._getEntry(name);
         if (entry?.ref) entry.ref.isInteractive = wasInteractive;
       }
+      this._syncCollisions();
     }
 
     // ─────────────────────────────────────────────────────────
@@ -1827,8 +1964,8 @@ export default function (parentClass) {
 
     _tick() {
       if (!this._hubTicked) {
-        // onCreate is not guaranteed to run on every SDK, so the director slot is also claimed here.
         this._hubTicked = true;
+        this._initRuntime();
         this._hubRegister();
       }
       // Transitions completing this frame publish one coalesced snapshot; the scope's flush also
@@ -1838,6 +1975,8 @@ export default function (parentClass) {
 
     _tickBody() {
       if (!this._ready) this._ready = true;  // set on first tick so the debugger knows C3 is fully initialised
+      this._checkAnchors();
+      if (this._tickNotifications()) return;
       if (this._animatingLayers.size === 0) {
         // Keep ticking while per-object animations are still outstanding, purely so the watchdog
         // below can run: a companion addon that never reports back would otherwise leave Anchor
@@ -1849,6 +1988,22 @@ export default function (parentClass) {
       }
       this._syncExternalTransforms();
       this._tickAnimations(this._uiDeltaMs());
+    }
+
+    // While notifications are on screen the frame time is shared with the layer transitions.
+    // Returns false when there are none, and the usual tick goes on.
+    _tickNotifications() {
+      const busy = [...this._layers.values()].filter((e) => e.notifications?.isBusy);
+      if (busy.length === 0) return false;
+      const dt = this._uiDeltaMs();
+      if (this._animatingLayers.size > 0) {
+        this._syncExternalTransforms();
+        this._tickAnimations(dt);
+      } else {
+        this._tickMotionWatchdog(dt);
+      }
+      for (const entry of busy) entry.notifications?.tick(dt);
+      return true;
     }
 
     // Wall-clock frame time in ms. UI transitions must not use runtime.dt: it is scaled by the
@@ -1984,7 +2139,7 @@ export default function (parentClass) {
 
         if (entry.role === "normal") {
           props.push({ name: "$Modal",          value: entry.isModal });
-          props.push({ name: "$Mirror on back", value: entry.mirrorOnBack });
+          props.push({ name: "$Mirror on back", value: this._getAnimConfig(entry).mirrorOnBack });
         }
 
         if (entry.manageCollisions) {
@@ -1997,6 +2152,9 @@ export default function (parentClass) {
             value: `${entry.animType ?? "default"}  ${entry.animDuration ?? "default"}ms  ${entry.animEasing ?? "default"}`,
           });
         }
+
+        if (entry.tags.length > 0) props.push({ name: "$Tags", value: entry.tags.join(" ") });
+        if (entry.notifications) props.push({ name: "$Notifications", value: entry.notifications.count });
 
         if (entry.runtimeTimescale !== null) {
           props.push({ name: "$Runtime timescale (on open)", value: entry.runtimeTimescale });
@@ -2022,6 +2180,26 @@ export default function (parentClass) {
     // ─────────────────────────────────────────────────────────
     // Action implementations
     // ─────────────────────────────────────────────────────────
+
+    // Trigger filter: a blank layer name matches every layer.
+    _isLastChanged(layerName) {
+      return !layerName || this._lastChangedLayer === layerName;
+    }
+
+    // Backs the "Is layer" condition.
+    _layerIs(layerName, what) {
+      const entry = this._getEntry(layerName);
+      if (!entry) return false;
+      switch (what) {
+        case "ready":       return (entry.state === "visible" || entry.state === "focused") && !entry.animating;
+        case "animating":   return entry.animating;
+        case "interactive": return !!entry.ref?.isInteractive;
+        case "inhistory":   return this._focusStack.some((f) => f.layerName === layerName);
+        case "blocking":    return !!entry.isModal;
+        case "setup":       return true;
+        default:            return entry.state === what;
+      }
+    }
 
     _markLastChanged(layerName, state) {
       this._lastChangedLayer = layerName;
@@ -2080,6 +2258,7 @@ export default function (parentClass) {
       // A popup's "closing" flag ends when anything supersedes its close (see _isPopupClosing).
       if (entry.role === "popup") this._hubMarkDirty();
       this._lastChangedLayer = entry.name;
+      entry.transitionDir = "opening";
       this._trigger("OnLayerOpening");
 
       // Breadcrumb before the first thing that touches instances: if the log stops here, the
@@ -2129,6 +2308,7 @@ export default function (parentClass) {
     _runClosingTransitionInner(entry, onClosed, isBackNav, onBarrier) {
       if (entry.role === "popup") this._hubMarkDirty();
       this._lastChangedLayer = entry.name;
+      entry.transitionDir = "closing";
       this._trigger("OnLayerClosing");
 
       const motions = this._collectFlourishCue(entry.ref);
@@ -2202,26 +2382,36 @@ export default function (parentClass) {
       prevState = "visible",
       isModal = true,
       manageCollisions = false,
-      mirrorOnBack = false,
+      mirrorOnBack = null,
       customData = new Map(),
+      tags = [],
     }) {
       // Centralized defaults keep tracking and save-load rehydration in sync.
       return {
         name,
         ref,
+        absent: false,   // true while the current layout has no layer with this name
         role,
         state,
         prevState,
         isModal,
         manageCollisions,
         customData,
-        mirrorOnBack,
+        mirrorOnBack,    // null, like the animation below: not chosen for this layer
+        tags,
+        notifications: null,
         dismissTimer: null,
+        popupTimed: false,
+        isToast: false,
+        blocksBehind: false,
+        blockDepth: 0,
+        blockedLayers: new Set(),
         animType: null,
         animDuration: null,
         animEasing: null,
         animating: false,
         animDir: "",
+        transitionDir: "",   // like animDir, but kept until per-object animations finish too
         animProgress: 0,
         animElapsed: 0,
         animFrom: 0,
@@ -2246,24 +2436,131 @@ export default function (parentClass) {
         runtimeTimescale: null,
         savedRuntimeTimescale: null,
         _savedCollisions: null,
+        loadedCollisions: null,   // their uids, until a savegame has finished loading
       };
     }
 
-    _actTrackLayer(layerName, role, isModal, manageCollisions) {
+    // Finds a layer to manage, or says why it cannot.
+    _findLayerToSetUp(layerName) {
       const ref = this._resolveLayer(layerName);
-      if (!ref) {
-        const container = this._getProperty("uiContainerLayer");
-        const where = container && String(container).trim() !== ""
-          ? `inside container layer "${container}"`
-          : `on layout "${this.runtime.layout.name}"`;
+      if (ref) return ref;
+      const container = this._getContainerRef();
+      const names = this._getDirectSublayers(container).map((l) => `"${l.name}"`).join(", ");
+      this._warnOnce(
+        `track:${this.runtime.layout.name}:${layerName}`,
+        `There is no layer named "${layerName}" in "${container.name}" on layout "${this.runtime.layout.name}". ` +
+        `Layers found there: ${names || "none"}. Check the spelling, including upper and lower case.`
+      );
+      return null;
+    }
+
+    // Set up layer: role is "normal", "popup", "tooltip", "hud" (a screen that is always on and
+    // blocks nothing) or "notification". Everything but a HUD starts hidden, so opening it is all
+    // that is left to do. animType null leaves the animation to the layer's tags and the defaults.
+    _actSetUpLayer(layerName, role, animType = null, tags = "") {
+      const internalRole = role === "hud" ? "normal" : role;
+      const entry = this._ensureLayer(layerName, internalRole);
+      if (!entry) return;
+      entry.tags = this._parseTags(tags);
+      entry.animType = animType;
+      entry.animDuration = null;
+      entry.animEasing = null;
+      entry.mirrorOnBack = null;
+      if (this._isOpen(layerName)) return;   // kept open from the previous layout
+      if (internalRole !== "notification") this._dropNotifications(entry);
+      entry.role = internalRole;
+      entry.isModal = role === "normal" || role === "popup";
+      this._abandonTransition(entry);
+      // A notification layer stays visible: its objects are what is shown and hidden.
+      this._applyState(entry, role === "hud" || role === "notification" ? "visible" : "hidden");
+      entry.prevState = entry.state;
+      if (role === "notification") this._prepareNotifications(entry);
+    }
+
+    _prepareNotifications(entry) {
+      entry.notifications ??= new Notifications(this, entry);
+      entry.notifications.prepare();
+    }
+
+    // The layer is used for something else now: remove the messages and put the design back.
+    _dropNotifications(entry) {
+      if (!entry?.notifications) return;
+      entry.notifications.clear();
+      entry.notifications.restoreDesign();
+      entry.notifications = null;
+    }
+
+    _actShowNotification(layerName, text, seconds) {
+      if (!this._getEntry(layerName)) this._actSetUpLayer(layerName, "notification");
+      const entry = this._ensureLayer(layerName, "notification");
+      if (!entry) return;
+      if (entry.role !== "notification") {
         this._warnOnce(
-          `track:${layerName}`,
-          `Setup layer: no layer named "${layerName}" found ${where}. ` +
-          `The name must match the layer name in the Layers bar exactly. Nothing was tracked, so ` +
-          `navigation actions for this layer will do nothing.`
+          `notificationrole:${layerName}`,
+          `Show notification: "${layerName}" is set up as a ${entry.role === "normal" ? "screen" : entry.role}. ` +
+          `Use "Set up layer" to make it a notification layer first.`
         );
         return;
       }
+      this._raiseSublayerAbove(entry.ref, [...this._screenNames(), ...this._popupStack]);
+      if (!entry.notifications?.isBusy && this._animatingLayers.size === 0) this._lastTickMs = undefined;
+      entry.notifications ??= new Notifications(this, entry);
+      entry.notifications.show(String(text), Number(seconds) || 0);
+      this._setTicking(true);
+    }
+
+    // Backs "Is open". A notification layer is always visible, so what counts is what is on it.
+    _isLayerShown(layerName) {
+      const entry = this._getEntry(layerName);
+      if (entry?.role === "notification") return (entry.notifications?.count ?? 0) > 0;
+      return entry?.ref?.isSelfAndParentsVisible ?? false;
+    }
+
+    _isOpen(layerName) {
+      return this._focusStack.some((f) => f.layerName === layerName) ||
+        this._popupStack.includes(layerName) ||
+        this._activeTooltip === layerName;
+    }
+
+    // The entry for a layer, setting it up with default options the first time it is used.
+    _ensureLayer(layerName, role) {
+      const existing = this._getEntry(layerName);
+      if (existing && !existing.absent) return existing;
+      const ref = this._findLayerToSetUp(layerName);
+      if (!ref) return null;
+      if (existing) {
+        existing.ref = ref;
+        existing.absent = false;
+        return existing;
+      }
+      const entry = this._createLayerEntry({
+        name: layerName,
+        ref,
+        role,
+        state: "hidden",
+        prevState: "hidden",
+        isModal: role !== "tooltip",
+      });
+      this._layers.set(layerName, entry);
+      this._log(`Set up layer ${layerName} as ${role}`);
+      return entry;
+    }
+
+    // For actions that change a layer which must already be set up.
+    _getEntryOrWarn(layerName, actionName) {
+      const entry = this._getEntry(layerName);
+      if (!entry) {
+        this._warnOnce(
+          `notsetup:${actionName}:${layerName}`,
+          `${actionName}: "${layerName}" is not set up yet. Use "Set up layer" for it first.`
+        );
+      }
+      return entry;
+    }
+
+    _actTrackLayer(layerName, role, isModal, manageCollisions) {
+      const ref = this._findLayerToSetUp(layerName);
+      if (!ref) return;
       if (this._layers.has(layerName)) {
         this._log(`Already tracked: ${layerName}`);
         return;
@@ -2277,7 +2574,7 @@ export default function (parentClass) {
       });
       this._layers.set(layerName, entry);
       if (manageCollisions) {
-        this._setLayerCollisions(entry, entry.ref.isInteractive);
+        this._setLayerCollisions(entry, entry.ref.isVisible && entry.ref.isInteractive);
       }
       this._log(`Tracked layer ${layerName} as ${role}`);
     }
@@ -2291,14 +2588,21 @@ export default function (parentClass) {
       this._cancelDismissTimer(entry);
       // Wind back any displacement first — untracking mid-transition otherwise abandons the
       // objects wherever the animation had them, which for a slide means off-screen.
-      if (entry) this._unwindInstanceTransforms(entry);
+      if (entry) {
+        this._unwindInstanceTransforms(entry);
+        this._restoreRuntimeTimescale(entry);
+        this._dropNotifications(entry);
+        this._giveBackCollisions(entry);
+      }
       this._animatingLayers.delete(layerName);
+      if (entry) this._unblockBehind(entry);
       const stackSizes = this._focusStack.length + this._popupStack.length;
       this._focusStack = this._focusStack.filter(f => f.layerName !== layerName);
       this._popupStack = this._popupStack.filter(n => n !== layerName);
       if (this._focusStack.length + this._popupStack.length !== stackSizes) this._hubMarkDirty();
       if (this._activeTooltip === layerName) this._activeTooltip = null;
       this._layers.delete(layerName);
+      this._syncCollisions();   // it may have covered other layers
     }
 
     _actUntrackAllLayers() {
@@ -2306,10 +2610,15 @@ export default function (parentClass) {
     }
 
     _doUntrackAllLayers() {
-      for (const entry of this._layers.values()) {
+      for (const entry of [...this._layers.values()].reverse()) {
         this._cancelDismissTimer(entry);
         this._unwindInstanceTransforms(entry);
+        this._unblockBehind(entry);
+        this._restoreRuntimeTimescale(entry);
+        this._dropNotifications(entry);
+        this._giveBackCollisions(entry);
       }
+      this._tagRules = [];
       this._layers.clear();
       if (this._focusStack.length > 0 || this._popupStack.length > 0) this._hubMarkDirty();
       this._focusStack = [];
@@ -2323,8 +2632,10 @@ export default function (parentClass) {
     }
 
     _doSetLayerState(layerName, state) {
-      const entry = this._getEntry(layerName);
+      const entry = this._getEntryOrWarn(layerName, "Set layer state");
       if (!entry) return;
+      // Hiding a hidden layer would flash it on screen to play the closing animation.
+      if (state === "hidden" && entry.state === "hidden" && !entry.animating) return;
 
       entry.prevState = entry.state;
       this._markLastChanged(layerName, state);
@@ -2350,14 +2661,14 @@ export default function (parentClass) {
     }
 
     _actSetLayerModal(layerName, isModal) {
-      const entry = this._getEntry(layerName);
+      const entry = this._getEntryOrWarn(layerName, "Set blocks input behind");
       if (!entry) return;
       entry.isModal = isModal;
       this._log(`Set layer ${layerName} modal: ${isModal}`);
     }
 
     _actSetLayerAnimation(layerName, type, duration, easing, mirrorOnBack = false) {
-      const entry = this._getEntry(layerName);
+      const entry = this._getEntryOrWarn(layerName, "Set animation");
       if (!entry) return;
       entry.animType     = type;
       entry.animDuration = duration;
@@ -2365,13 +2676,21 @@ export default function (parentClass) {
       entry.mirrorOnBack = mirrorOnBack;
     }
 
+    // Applies to every layer with these tags, also ones that are set up later. Layers look their
+    // animation up when they need it, so nothing has to be written to them.
+    _actSetTagAnimation(tags, type, duration, easing, mirrorOnBack = false) {
+      const list = this._parseTags(tags);
+      const key = list.join(" ");
+      this._tagRules = this._tagRules.filter((rule) => rule.tags.join(" ") !== key);
+      this._tagRules.push({ tags: list, type, duration, easing, mirrorOnBack });
+    }
+
     _actSetLayerCollisions(layerName, enabled) {
-      const entry = this._getEntry(layerName);
+      const entry = this._getEntryOrWarn(layerName, "Set collisions off while hidden");
       if (!entry) return;
+      if (!enabled) this._giveBackCollisions(entry);
       entry.manageCollisions = enabled;
-      if (enabled) {
-        this._setLayerCollisions(entry, entry.ref.isInteractive);
-      }
+      this._syncCollisions();
       this._log(`Set layer ${layerName} manage collisions: ${enabled}`);
     }
 
@@ -2383,7 +2702,7 @@ export default function (parentClass) {
     }
 
     _actSetLayerData(layerName, key, value) {
-      const entry = this._getEntry(layerName);
+      const entry = this._getEntryOrWarn(layerName, "Set layer data");
       if (!entry) return;
       entry.customData.set(key, value);
     }
@@ -2393,30 +2712,33 @@ export default function (parentClass) {
     }
 
     _doFocusLayer(layerName) {
-      const entry = this._getEntry(layerName);
-      if (!entry || entry.role !== "normal") {
+      const entry = this._ensureLayer(layerName, "normal");
+      if (!entry) return;
+      if (entry.role !== "normal") {
         this._warnOnce(
           `focus:${layerName}`,
-          entry
-            ? `Go to screen: "${layerName}" is set up as a ${entry.role === "normal" ? "screen" : entry.role}, not a screen — use the Popup or Tooltip action instead.`
-            : `Go to screen: "${layerName}" is not tracked. Run "Setup layer" for it first (typically on Start of layout).`
+          `Go to screen: "${layerName}" is set up as a ${entry.role}, not a screen. ` +
+          `Use "Show ${entry.role === "notification" ? "notification" : "popup"}" for it instead.`
         );
+        return;
+      }
+      // Already there: opening it again would add a second copy to the back history.
+      if (this._focusStack.at(-1)?.layerName === layerName) {
+        this._log(`Go to screen: ${layerName} is already the current screen`);
         return;
       }
 
       const snapshot  = this._snapshotInteractive();
-      const containerAncestor = this._getContainerDirectChild(entry.ref);
-      const savedIndex = this._getSublayerIndex(containerAncestor);
+      const savedIndex = this._getSublayerIndex(this._getContainerDirectChild(entry.ref));
 
       this._focusStack.push({ layerName, savedIndex, interactiveSnapshot: snapshot });
       this._hubMarkDirty();
 
-      const topNormal = this._getTopNormalSublayerIndex();
-      this._moveSublayerToIndex(containerAncestor, topNormal);
+      this._raiseSublayerAbove(entry.ref, this._screenNames());
 
       if (entry.isModal) {
         for (const e of this._layers.values()) {
-          if (e.role === "normal" && e.name !== layerName) {
+          if (e.role === "normal" && e.name !== layerName && !e.absent) {
             e.ref.isInteractive = false;
             this._setLayerCollisions(e, false);
           }
@@ -2432,6 +2754,7 @@ export default function (parentClass) {
 
       this._runOpeningTransition(entry, () => {
         this._applyState(entry, "focused");
+        this._reapplyPopupBlocks();
         this._hubQueueReady(layerName);
         this._trigger("OnScreenShown");
         this._emitLayerStateChanged();
@@ -2457,21 +2780,18 @@ export default function (parentClass) {
       this._lastUnfocusedLayer = frame.layerName;
       this._lastChangedLayer   = frame.layerName;
 
-      if (entry?.ref) {
-        const containerAncestor = this._getContainerDirectChild(entry.ref);
-        this._moveSublayerToIndex(containerAncestor, frame.savedIndex);
-        this._prepareForClosing(entry);
-      }
-
+      if (!entry?.ref) return;   // no longer managed, so there is nothing to close
+      this._prepareForClosing(entry);
       this._updateDimLayer();
 
       // Back navigation is the only path that enables "mirror on back" animation behavior.
       this._runClosingTransition(entry, () => {
-        if (entry) {
-          this._applyState(entry, entry.prevState);
-          this._restoreRuntimeTimescale(entry);
-        }
+        this._applyState(entry, entry.prevState);
+        this._restoreRuntimeTimescale(entry);
+        // Only now that it is closed: moving it back earlier would hide its closing animation.
+        this._moveSublayerToIndex(this._getContainerDirectChild(entry.ref), frame.savedIndex);
         this._restoreInteractiveSnapshot(frame.interactiveSnapshot);
+        this._reapplyPopupBlocks();
         this._queueReadyForTopScreen();
         this._trigger("OnScreenHidden");
         this._trigger("OnLayerStateChanged");
@@ -2495,9 +2815,8 @@ export default function (parentClass) {
       if (!this._focusStack.some(f => f.layerName === layerName)) {
         this._warnOnce(
           `returnto:${layerName}`,
-          `Go to screen "${layerName}" with mode "Return to" did nothing: "${layerName}" is not in the ` +
-          `navigation history, so there is no history to unwind. Use mode "Push" to show a screen ` +
-          `for the first time — "Return to" only goes back to a screen already navigated to.`
+          `Go to screen "${layerName}" (go back to it) did nothing: "${layerName}" is not open, so there is ` +
+          `nothing to go back to. Use "Open on top" to show a screen for the first time.`
         );
         return;
       }
@@ -2513,20 +2832,29 @@ export default function (parentClass) {
       return this._hubAction("showPopup", () => this._doShowPopup(layerName));
     }
 
-    _doShowPopup(layerName) {
-      const entry = this._getEntry(layerName);
-      if (!entry || entry.role !== "popup") {
-        this._log(`ShowPopup: ${layerName} not found or not a popup-role layer`);
+    // options.blocks: the layers behind ignore input until it closes. options.isToast: a popup that
+    // hides itself, which neither blocks nor dims. The older Popup action passes neither.
+    _doShowPopup(layerName, { blocks = false, isToast = false } = {}) {
+      const entry = this._ensureLayer(layerName, "popup");
+      if (!entry) return;
+      if (entry.role !== "popup") {
+        this._warnOnce(
+          `popup:${layerName}`,
+          `Show popup: "${layerName}" is set up as a ${entry.role === "normal" ? "screen" : entry.role}, not a popup.`
+        );
         return;
       }
       if (this._popupStack.includes(layerName)) return;
 
-      const targetIndex = this._getTopPopupSublayerIndex();
-      this._moveSublayerToIndex(this._getContainerDirectChild(entry.ref), targetIndex);
+      this._raiseSublayerAbove(entry.ref, [...this._screenNames(), ...this._popupStack]);
 
       entry.prevState = entry.state;
       this._popupStack.push(layerName);
       entry.popupTimed = false;
+      entry.isToast = isToast;
+      entry.blocksBehind = blocks && entry.isModal;
+      entry.blockDepth = this._focusStack.length;
+      this._blockBehind(entry);
       this._hubMarkDirty();
 
       this._markLastChanged(layerName, "visible");
@@ -2539,10 +2867,65 @@ export default function (parentClass) {
         entry.ref.isInteractive = true;
         this._setLayerCollisions(entry, true);
         entry.state = "visible";
+        this._blockBehind(entry);   // again, for a screen that finished opening meanwhile
         this._hubQueueReady(layerName);
         this._trigger("OnPopupOpened");
         this._emitLayerStateChanged();
       });
+    }
+
+    // Turns off input on every open layer behind a popup and remembers which ones it was.
+    _blockBehind(entry) {
+      if (!entry.blocksBehind) return;
+      const index = this._popupStack.indexOf(entry.name);
+      if (index < 0) return;
+      for (const e of this._layers.values()) {
+        if (e.absent || !e.ref?.isInteractive) continue;
+        const popupIndex = this._popupStack.indexOf(e.name);
+        if (e.role === "normal" || (popupIndex >= 0 && popupIndex < index)) {
+          e.ref.isInteractive = false;
+          entry.blockedLayers.add(e.name);
+        }
+      }
+    }
+
+    // For when a screen settles after a popup was already shown in front of it.
+    _reapplyPopupBlocks() {
+      for (const name of this._popupStack) {
+        const popup = this._getEntry(name);
+        if (popup) this._blockBehind(popup);
+      }
+    }
+
+    _unblockBehind(entry) {
+      const blocked = entry.blockedLayers;
+      entry.blockedLayers = new Set();
+      entry.blocksBehind = false;
+      if (blocked.size === 0) return;
+
+      // Another popup in front still needs these layers blocked, so it takes them over.
+      const index = this._popupStack.indexOf(entry.name);
+      const front = this._popupStack.slice(index + 1).map((n) => this._getEntry(n)).find((e) => e?.blocksBehind);
+      if (front) {
+        for (const name of blocked) front.blockedLayers.add(name);
+        front.blockDepth = Math.min(front.blockDepth, entry.blockDepth);
+        return;
+      }
+
+      // Screens opened while the popup was up recorded these layers as blocked: correct that, and
+      // leave them off now if one of those screens blocks them itself.
+      const later = this._focusStack.slice(entry.blockDepth);
+      for (const name of blocked) {
+        const e = this._getEntry(name);
+        if (!e?.ref || e.absent) continue;
+        for (const frame of later) {
+          frame.interactiveSnapshot.set(name, true);
+          if (this._getEntry(frame.layerName)?.isModal) break;
+        }
+        const covered = later.some((f) => f.layerName !== name && this._getEntry(f.layerName)?.isModal);
+        const settling = e.animating || e.state === "hidden" || e.state === "disabled";
+        if (!covered && !settling) e.ref.isInteractive = true;
+      }
     }
 
     _actHidePopup(layerName) {
@@ -2554,9 +2937,14 @@ export default function (parentClass) {
       if (!entry || entry.role !== "popup") return;
       // Already closing: a second hide must not restart (or re-time) the close animation.
       if (this._isPopupClosing(entry)) return;
+      // Hiding a hidden popup would flash it on screen to play the closing animation.
+      if (entry.state === "hidden" && !this._popupStack.includes(layerName)) return;
 
       // Cancel any scheduled auto-dismiss
       this._cancelDismissTimer(entry);
+
+      // Before the closing animation, so a screen opened by the same event starts from the right state.
+      this._unblockBehind(entry);
 
       this._prepareForClosing(entry, "hidden");
 
@@ -2578,39 +2966,101 @@ export default function (parentClass) {
       }, false, (signal) => { entry.popupCloseSignal = signal; });
     }
 
+    // Show popup / tooltip: the layer's role decides which it is. seconds > 0 hides it again.
+    _actShowOverlay(layerName, seconds) {
+      return this._hubAction(seconds > 0 ? "showPopupTimed" : "showPopup", () => {
+        const entry = this._ensureLayer(layerName, "popup");
+        if (!entry) return;
+        if (entry.role === "notification") {
+          this._warnOnce(
+            `popup:${layerName}`,
+            `Show popup: "${layerName}" is a notification layer. Use "Show notification" for it instead.`
+          );
+          return;
+        }
+        if (entry.role !== "tooltip") {
+          if (seconds > 0) {
+            this._doShowPopup(layerName, { isToast: true });
+            this._doShowPopupFor(layerName, seconds * 1000);
+          } else {
+            this._doShowPopup(layerName, { blocks: true });
+            // Shown again without a time limit: it stays open.
+            if (this._cancelDismissTimer(entry)) {
+              entry.popupTimed = false;
+              this._hubMarkDirty();
+            }
+          }
+          return;
+        }
+        this._actShowTooltip(layerName);
+        this._cancelDismissTimer(entry);
+        if (seconds > 0) {
+          entry.dismissTimer = setTimeout(() => {
+            entry.dismissTimer = null;
+            this._actHideTooltip(layerName);
+          }, seconds * 1000);
+        }
+      });
+    }
+
+    // Hide popup / tooltip. Blank hides everything that is open.
+    _actHideOverlay(layerName) {
+      if (!layerName) {
+        this._actCloseAllPopups();
+        this._actHideActiveTooltip();
+        for (const entry of this._layers.values()) entry.notifications?.closeAll();
+        return;
+      }
+      const notifications = this._getEntry(layerName)?.notifications;
+      if (notifications) {
+        notifications.closeAll();
+        return;
+      }
+      if (this._getEntry(layerName)?.role === "tooltip") this._actHideTooltip(layerName);
+      else this._actHidePopup(layerName);
+    }
+
     _actShowTooltip(layerName) {
+      const entry = this._ensureLayer(layerName, "tooltip");
       if (this._activeTooltip !== null && this._activeTooltip !== layerName) {
         this._actHideTooltip(this._activeTooltip);
       }
-
-      const entry = this._getEntry(layerName);
       if (!entry || entry.role !== "tooltip") return;
+      if (this._activeTooltip === layerName) return;
 
-      this._moveSublayerToIndex(this._getContainerDirectChild(entry.ref), this._getContainerTopIndex());
+      const child = this._getContainerDirectChild(entry.ref);
+      const front = this._getDirectSublayers(this._getContainerRef()).at(-1);
+      if (front && front !== child) this._moveSublayerNextTo(child, front, "above");
 
       entry.ref.isVisible     = true;
       entry.ref.isInteractive = false;
-      this._setLayerCollisions(entry, false);
+      this._setLayerCollisions(entry, true);
       entry.prevState = entry.state;
       entry.state     = "visible";
       this._activeTooltip = layerName;
 
       this._markLastChanged(layerName, "visible");
 
+      this._trigger("OnLayerOpened");
       this._emitLayerStateChanged();
     }
 
     _actHideTooltip(layerName) {
       const entry = this._getEntry(layerName);
       if (!entry || entry.role !== "tooltip") return;
+      this._cancelDismissTimer(entry);
+      const wasOpen = this._activeTooltip === layerName;
+      if (!wasOpen && entry.state === "hidden") return;
 
       entry.ref.isVisible = false;
+      this._setLayerCollisions(entry, false);
       entry.prevState   = entry.state;
       entry.state       = "hidden";
       if (this._activeTooltip === layerName) this._activeTooltip = null;
 
       this._markLastChanged(layerName, "hidden");
 
+      if (wasOpen) this._trigger("OnLayerClosed");
       this._emitLayerStateChanged();
     }
 
@@ -2623,18 +3073,29 @@ export default function (parentClass) {
     }
 
     _doReplaceScreen(layerName) {
-      // Silently replace the current top screen without adding to history.
-      if (this._focusStack.length > 0) {
-        const frame = this._focusStack.pop();
+      const target = this._ensureLayer(layerName, "normal");
+      if (!target) return;   // keep the current screen rather than leaving nothing open
+      const frame = this._focusStack.at(-1);
+      if (frame && target.role === "normal") {
+        this._focusStack.pop();
         this._hubMarkDirty();
-        const old   = this._getEntry(frame.layerName);
-        if (old?.ref) {
-          const ancestor = this._getContainerDirectChild(old.ref);
-          this._moveSublayerToIndex(ancestor, frame.savedIndex);
-          this._applyState(old, old.prevState ?? "hidden");
-        }
+        this._closeFrameInstantly(frame);
+        this._restoreInteractiveSnapshot(frame.interactiveSnapshot);
+        this._lastChangedLayer = frame.layerName;
+        this._trigger("OnLayerClosed");
       }
       this._actFocusLayer(layerName);
+    }
+
+    // Puts a screen that was just taken off the stack back to how it was, without animating.
+    _closeFrameInstantly(frame) {
+      this._lastUnfocusedLayer = frame.layerName;
+      const entry = this._getEntry(frame.layerName);
+      if (!entry?.ref) return;
+      this._abandonTransition(entry);
+      this._moveSublayerToIndex(this._getContainerDirectChild(entry.ref), frame.savedIndex);
+      this._applyState(entry, entry.prevState ?? "hidden");
+      this._restoreRuntimeTimescale(entry);
     }
 
     _actNavigateToScreenWithData(layerName, key, value) {
@@ -2642,6 +3103,7 @@ export default function (parentClass) {
     }
 
     _doNavigateToScreenWithData(layerName, key, value) {
+      this._ensureLayer(layerName, "normal");
       this._actSetLayerData(layerName, key, value);
       this._actFocusLayer(layerName);
     }
@@ -2653,7 +3115,7 @@ export default function (parentClass) {
     _doShowPopupFor(layerName, durationMs) {
       this._actShowPopup(layerName);
       const entry = this._getEntry(layerName);
-      if (!entry) return;
+      if (entry?.role !== "popup") return;
       this._cancelDismissTimer(entry);
       entry.dismissTimer = setTimeout(() => {
         entry.dismissTimer = null;
@@ -2670,20 +3132,16 @@ export default function (parentClass) {
     _doNavigateBackToRoot() {
       if (this._focusStack.length <= 1) return;
 
-      // Silently close all screens above the root without animation.
+      // Close all screens above the root without animation.
+      const closed = [];
       while (this._focusStack.length > 1) {
         const frame = this._focusStack.pop();
         this._hubMarkDirty();
-        const entry = this._getEntry(frame.layerName);
-        if (entry?.ref) {
-          this._abandonTransition(entry);
-          const ancestor = this._getContainerDirectChild(entry.ref);
-          this._moveSublayerToIndex(ancestor, frame.savedIndex);
-          this._applyState(entry, entry.prevState ?? "hidden");
-        }
-        this._lastUnfocusedLayer = frame.layerName;
-        this._lastChangedLayer   = frame.layerName;
+        this._closeFrameInstantly(frame);
+        closed.push(frame);
       }
+      // Input as it was while the root was the current screen.
+      this._restoreInteractiveSnapshot(closed.at(-1).interactiveSnapshot);
 
       // Ensure root screen is fully interactive.
       const rootFrame = this._focusStack[0];
@@ -2695,6 +3153,11 @@ export default function (parentClass) {
       }
 
       this._updateDimLayer();
+      for (const frame of closed) {
+        this._lastChangedLayer = frame.layerName;
+        this._trigger("OnLayerClosed");
+      }
+      this._markLastChanged(rootFrame.layerName, "focused");
       this._emitLayerStateChanged();
       this._log(`Navigated back to root: ${this._focusStack[0]?.layerName}`);
     }
@@ -2717,6 +3180,7 @@ export default function (parentClass) {
     _doCompleteTransition(layerName) {
       const entry = this._getEntry(layerName);
       if (!entry) return;
+      entry.notifications?.finish();
 
       if (entry.animating) {
         this._completeAnim(entry);
@@ -2742,6 +3206,7 @@ export default function (parentClass) {
 
       for (const entry of this._layers.values()) {
         if (!entry.ref) continue;
+        entry.notifications?.finish();
         for (const m of this._collectFlourishCue(entry.ref)) {
           if (m._isAnimating?.()) m._finishAnimation?.();
         }
@@ -2753,18 +3218,39 @@ export default function (parentClass) {
     // ─────────────────────────────────────────────────────────
 
     // A savegame written mid-transition is a problem this plugin cannot fix at save time. C3
-    // serialises instance positions and sizes, layer opacity and per-instance collisionsEnabled
+    // serialises instance positions and sizes, layer opacity and per-instance collision states
     // itself — and it captures them while a transition still has them displaced, disabled or
     // half-faded. Nothing guarantees whether _saveToJson() runs before or after that
     // serialisation, so rather than trying to clean up first, record where everything belongs
     // and settle it on load. Restoring, not resuming: a transition is transient state, and the
     // saved layer/stack bookkeeping already describes where the UI was heading.
+    // Still opening or closing: the layer's own tween, or per-object animations that outlast it.
+    _isInTransition(entry) {
+      return this._animatingLayers.has(entry.name) || entry.animMotionsPending > 0;
+    }
+
+    // Per-object animations are not part of a savegame, so an object caught mid-animation keeps
+    // whatever size, position and opacity it had. Put each at the end its layer has settled in.
+    _settleMotions(uids, interruptedLayers) {
+      for (const entry of this._layers.values()) {
+        if (!entry.ref) continue;
+        for (const inst of this._getAllInstancesOnLayer(entry.ref)) {
+          const m = this._selfAnimatingBehavior(inst);
+          if (!m) continue;
+          // Second case: still playing from before the load, for a transition that is now gone.
+          if (!uids.has(inst.uid) && !(interruptedLayers.has(entry.name) && m._isAnimating?.())) continue;
+          if (entry.state === "hidden") m._snapClose?.();
+          else m._snapOpen?.();
+        }
+      }
+    }
+
     _collectPendingSettle() {
       const instances = [];
       const layers = [];
-      const collisions = [];
       const owners = [];
       const transitions = [];
+      const motions = [];
 
       // Suspended Anchor / cursor behaviours: C3 saves their disabled state, and after a load no
       // transition is running to hand control back. Covers layers whose tween has finished but
@@ -2776,9 +3262,15 @@ export default function (parentClass) {
       }
 
       for (const [name, entry] of this._layers) {
-        if (!this._animatingLayers.has(name) && !entry.animDeferredReset) continue;
+        const inTransition = this._isInTransition(entry);
+        const displaced = this._animatingLayers.has(name) || !!entry.animDeferredReset;
+        if (!inTransition && !displaced) continue;
 
-        if (entry.animBaseTransforms) {
+        for (const inst of this._getAllInstancesOnLayer(entry.ref)) {
+          if (this._selfAnimatingBehavior(inst)?._isAnimating?.()) motions.push(inst.uid);
+        }
+
+        if (displaced && entry.animBaseTransforms) {
           for (const [, base] of this._liveTransforms(entry)) {
             const [x, y] = this._originOf(base);
             instances.push({ uid: base.uid, x, y, width: base.width, height: base.height });
@@ -2786,37 +3278,29 @@ export default function (parentClass) {
         }
 
         // Layer opacity is mid-fade; put back the authored value.
-        if (entry.animBaseOpacities) {
+        if (displaced && entry.animBaseOpacities) {
           for (const [layerRef, opacity] of entry.animBaseOpacities) {
             if (layerRef?.name) layers.push({ name: layerRef.name, opacity });
-          }
-        }
-
-        // _startAnim disables collisions for the duration. Only an OPENING transition would have
-        // re-enabled them on completion; a closing one legitimately ends with them off.
-        if (entry.animDir === "opening" && entry._savedCollisions) {
-          for (const inst of entry._savedCollisions) {
-            if (typeof inst?.uid === "number") collisions.push(inst.uid);
           }
         }
 
         // The state this transition was heading for. C3 saves the layer as it is mid-way (an
         // opening layer is non-interactive) and after a load no transition is left to finish
         // it, so the load applies the end state instead.
-        if (this._animatingLayers.has(name)) {
+        if (inTransition) {
           const isPopup = this._popupStack.includes(name);
-          if (entry.animDir === "opening") {
+          if (entry.transitionDir === "opening") {
             const isScreen = this._focusStack.some((f) => f.layerName === name);
             transitions.push({ name, target: isScreen ? "focused" : "visible", closingPopup: false });
-          } else if (entry.animDir === "closing") {
+          } else if (entry.transitionDir === "closing") {
             const target = entry.pendingState ?? (isPopup ? "hidden" : (entry.prevState ?? "hidden"));
             transitions.push({ name, target, closingPopup: isPopup });
           }
         }
       }
 
-      if (!instances.length && !layers.length && !collisions.length && !owners.length && !transitions.length) return null;
-      return { instances, layers, collisions, owners, transitions };
+      if (!instances.length && !layers.length && !owners.length && !transitions.length && !motions.length) return null;
+      return { instances, layers, owners, transitions, motions };
     }
 
     // After loading a savegame taken mid-transition, which screens take input follows from the
@@ -2830,22 +3314,32 @@ export default function (parentClass) {
         entry.ref.isInteractive = !blocked && entry.state !== "hidden" && entry.state !== "disabled";
         if (entry.isModal) blocked = true;
       }
+      this._reapplyPopupBlocks();
     }
 
-    // Instances may not exist yet while _loadFromJson() runs, which is why C3 documents
-    // getInstanceByUid() as an "afterload" operation. Unresolved records are kept for that pass,
-    // then dropped — a stale record must not be retried against every future load.
-    _settlePendingSettle(isFinalPass) {
-      const pending = this._pendingSettle;
-      if (!pending) return;
+    // Runs on "afterload" and never from _loadFromJson(): until then C3 throws from
+    // getInstanceByUid(), which aborts the whole load and leaves the runtime stuck in its loading
+    // state. Records that still can't be resolved are dropped, not retried against a later load.
+    _settlePendingSettle() {
+      const pending = this._pendingSettle ?? {};
+      const interruptedLayers = this._interruptedLayers ?? new Set();
+      this._pendingSettle = null;
+      this._interruptedLayers = null;
 
-      const unresolved = [];
+      // First, so that the states applied below can give them back.
+      for (const entry of this._layers.values()) {
+        if (!entry.loadedCollisions) continue;
+        const insts = entry.loadedCollisions.map((uid) => this.runtime.getInstanceByUid(uid)).filter(Boolean);
+        entry.loadedCollisions = null;
+        entry._savedCollisions = new Set(insts);
+      }
+
       let settled = 0;
       for (const rec of pending.instances ?? []) {
         const inst = typeof this.runtime.getInstanceByUid === "function"
           ? this.runtime.getInstanceByUid(rec.uid)
           : null;
-        if (!inst) { unresolved.push(rec); continue; }
+        if (!inst) continue;
         inst.x = rec.x;
         inst.y = rec.y;
         if (typeof rec.width  === "number" && typeof inst.width  === "number") inst.width  = rec.width;
@@ -2858,8 +3352,8 @@ export default function (parentClass) {
         if (ref) ref.opacity = rec.opacity;
       }
 
-      // Transitions in flight when the game was saved end in their target state. Applied on
-      // both passes: the final one runs after C3 has restored the saved layer state.
+      // Transitions in flight when the game was saved end in their target state. C3 has restored
+      // the saved layer state by now, so this is not overwritten.
       let transitionsApplied = false;
       for (const rec of pending.transitions ?? []) {
         const entry = this._layers.get(rec.name);
@@ -2876,33 +3370,25 @@ export default function (parentClass) {
       }
       if (transitionsApplied) this._restoreScreenInteractivity();
 
-      for (const uid of pending.collisions ?? []) {
-        const inst = typeof this.runtime.getInstanceByUid === "function"
-          ? this.runtime.getInstanceByUid(uid)
-          : null;
-        if (inst && typeof inst.collisionsEnabled === "boolean") inst.collisionsEnabled = true;
-      }
+      const motions = new Set(pending.motions ?? []);
+      if (motions.size > 0 || interruptedLayers.size > 0) this._settleMotions(motions, interruptedLayers);
 
-      const unresolvedOwners = [];
+      this._syncCollisions();
+
       for (const rec of pending.owners ?? []) {
         const inst = typeof this.runtime.getInstanceByUid === "function"
           ? this.runtime.getInstanceByUid(rec.uid)
           : null;
         let b = null;
         try { b = inst?.behaviors?.[rec.key] ?? null; } catch { b = null; }
-        if (!b) { unresolvedOwners.push(rec); continue; }
-        if (rec.kind === "enabled") b.isEnabled = true;
+        if (!b) continue;
+        if (rec.kind === "enabled") this._enableAnchor(b, inst);
         else this._setOwnerControl(b, true);
       }
 
       if (settled > 0 || (pending.layers?.length ?? 0) > 0) {
         this._log(`Settled ${settled} instance(s) and ${pending.layers?.length ?? 0} layer(s) left mid-transition by a savegame`);
       }
-
-      const transitions = pending.transitions ?? [];
-      this._pendingSettle = isFinalPass || (unresolved.length === 0 && unresolvedOwners.length === 0 && transitions.length === 0)
-        ? null
-        : { instances: unresolved, layers: [], collisions: [], owners: unresolvedOwners, transitions };
     }
 
     _saveToJson() {
@@ -2915,21 +3401,30 @@ export default function (parentClass) {
           prevState:        entry.prevState,
           isModal:          entry.isModal,
           manageCollisions: entry.manageCollisions,
+          collisionsOff:    entry._savedCollisions ? [...entry._savedCollisions].map((inst) => inst.uid) : null,
           mirrorOnBack:     entry.mirrorOnBack,
           customData:       [...entry.customData.entries()],
+          animType:         entry.animType,
+          animDuration:     entry.animDuration,
+          animEasing:       entry.animEasing,
+          tags:             entry.tags,
+          notifications:    entry.notifications?.toJson() ?? null,
+          runtimeTimescale:      entry.runtimeTimescale,
+          savedRuntimeTimescale: entry.savedRuntimeTimescale,
+          isToast:          entry.isToast,
+          blocksBehind:     entry.blocksBehind,
+          blockDepth:       entry.blockDepth,
+          blockedLayers:    [...entry.blockedLayers],
         });
       }
-      const json = {
+      return {
         layers,
         focusStack:    this._focusStack.map(f => f.layerName),
         popupStack:    [...this._popupStack],
         activeTooltip: this._activeTooltip,
+        tagRules:      this._tagRules,
         pendingSettle: this._collectPendingSettle(),
       };
-      if (this._getProperty("persistAcrossLayouts")) {
-        globalThis.__uimanager_state = json;
-      }
-      return json;
     }
 
     _loadFromJson(o) {
@@ -2937,9 +3432,13 @@ export default function (parentClass) {
       // replaced take their in-flight transitions with them: a name left in _animatingLayers would
       // otherwise drive the freshly created entry with zeroed animation state.
       this._ownerSuspendCounts = new Map();
+      this._anchorChecks.clear();
+      this._tagRules = o.tagRules ?? [];
+      this._interruptedLayers = new Set(
+        [...this._layers.values()].filter((entry) => this._isInTransition(entry)).map((entry) => entry.name)
+      );
       this._animatingLayers.clear();
       this._lastTickMs = undefined;
-      this._containerRef = this._resolveContainer();
       this._layers.clear();
       this._focusStack    = [];
       this._popupStack    = o.popupStack    ?? [];
@@ -2949,7 +3448,7 @@ export default function (parentClass) {
 
       for (const l of (o.layers ?? [])) {
         const ref = this._resolveLayer(l.name);
-        this._layers.set(l.name, this._createLayerEntry({
+        const entry = this._createLayerEntry({
           name: l.name,
           ref,
           role: l.role,
@@ -2958,14 +3457,30 @@ export default function (parentClass) {
           isModal: l.isModal ?? true,
           manageCollisions: l.manageCollisions ?? false,
           customData: new Map(l.customData ?? []),
-          mirrorOnBack: l.mirrorOnBack ?? false,
-        }));
+          mirrorOnBack: l.mirrorOnBack ?? null,
+          tags: l.tags ?? [],
+        });
+        entry.absent = !ref;
+        entry.loadedCollisions = l.collisionsOff ?? null;
+        // Missing from savegames made before 1.4.
+        entry.animType = l.animType ?? null;
+        entry.animDuration = l.animDuration ?? null;
+        entry.animEasing = l.animEasing ?? null;
+        entry.runtimeTimescale = l.runtimeTimescale ?? null;
+        entry.savedRuntimeTimescale = l.savedRuntimeTimescale ?? null;
+        entry.isToast = l.isToast ?? false;
+        entry.blocksBehind = l.blocksBehind ?? false;
+        entry.blockDepth = l.blockDepth ?? 0;
+        entry.blockedLayers = new Set(l.blockedLayers ?? []);
+        this._layers.set(l.name, entry);
+        if (l.notifications) {
+          entry.notifications = new Notifications(this, entry);
+          entry.notifications.fromJson(l.notifications);
+        }
       }
 
-      // Try immediately — on the persist-across-layouts path the instances already exist — and
-      // again on "afterload" for the savegame path, where they do not yet.
+      // Applied on "afterload", once the instances can be looked up (see _settlePendingSettle).
       this._pendingSettle = o.pendingSettle ?? null;
-      this._settlePendingSettle(false);
 
       for (const name of (o.focusStack ?? [])) {
         const entry = this._layers.get(name);
@@ -2977,8 +3492,6 @@ export default function (parentClass) {
           });
         }
       }
-
-      globalThis.__uimanager_state = null;
     }
   };
 }

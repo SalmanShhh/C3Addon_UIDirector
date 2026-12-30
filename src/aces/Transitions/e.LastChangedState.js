@@ -1,7 +1,7 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns the new state of the most recently changed layer. Use inside state-changed triggers to react differently to 'hidden' vs 'visible'. Polled by companion addons.",
+    "The state that layer changed to, such as \"focused\", \"visible\" or \"hidden\".",
   highlight: false,
   isDeprecated: false,
   params: [],

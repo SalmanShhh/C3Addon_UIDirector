@@ -2,10 +2,10 @@ export const config = {
   listName: "Tooltip",
   displayText: "{0} tooltip {1}",
   description:
-    "Shows or hides a tooltip. Only one tooltip is visible at a time — showing a new one hides the previous. Hide active hides whichever tooltip is currently showing.",
+    "Deprecated. Use Show popup and Hide popup instead.",
   isAsync: false,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "mode",

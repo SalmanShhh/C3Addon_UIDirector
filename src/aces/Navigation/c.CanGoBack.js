@@ -2,7 +2,7 @@ export const config = {
   listName: "Can go back",
   displayText: "Can go back",
   description:
-    "True when there is a previous screen to return to. Use to show or hide a Back button. UIForge checks this before driving back-navigation.",
+    "True while any screen is open, including the first. For a Back button, compare ScreenCount to 1 instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,

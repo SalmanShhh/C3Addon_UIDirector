@@ -2,10 +2,10 @@ export const config = {
   listName: "On screen shown",
   displayText: "On screen {0} shown",
   description:
-    "Triggers when a screen becomes the active screen. Use FocusedLayer / PreviousScreen inside. Good for playing a sound or starting an intro effect.",
+    "Deprecated. Use On opened instead.",
   isTrigger: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

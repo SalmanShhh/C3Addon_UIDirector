@@ -2,10 +2,10 @@ export const config = {
   listName: "Setup layer (advanced)",
   displayText: "Setup {0} as {1}, modal {2}, sync collisions {3}",
   description:
-    "Registers a layer with full control over modal blocking and collision syncing. Use when the defaults from Setup layer are not what you want.",
+    "Deprecated. Use Set up layer, Set block input behind and Set collisions off when hidden instead.",
   isAsync: false,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

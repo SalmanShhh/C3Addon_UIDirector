@@ -2,10 +2,10 @@ export const config = {
   listName: "On popup closed",
   displayText: "On popup {0} closed",
   description:
-    "Triggers when a popup hides. Use to check the player's choice after a confirmation dialog.",
+    "Deprecated. Use On closed instead.",
   isTrigger: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

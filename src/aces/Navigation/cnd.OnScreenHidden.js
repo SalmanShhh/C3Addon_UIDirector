@@ -2,10 +2,10 @@ export const config = {
   listName: "On screen hidden",
   displayText: "On screen {0} hidden",
   description:
-    "Triggers when a screen leaves the focus stack (e.g. after Go back). Use PreviousScreen inside. Good for resuming music or cleaning up after leaving a screen.",
+    "Deprecated. Use On closed instead.",
   isTrigger: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

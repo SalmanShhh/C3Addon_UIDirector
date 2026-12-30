@@ -1,20 +1,20 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns a stored custom value from a layer by key, or empty. Use to read data set with Set data or Go to screen with data.",
+    "A value stored with Set layer data, or an empty string if there is none.",
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to query.",
+      name: "Layer",
+      desc: "The name of the layer.",
       type: "string",
     },
     {
       id: "key",
       name: "Key",
-      desc: "The key name to retrieve.",
+      desc: "The name of the value.",
       type: "string",
     },
   ],

@@ -1,6 +1,6 @@
 <img src="./src/icon.svg" width="100" /><br>
 # UIDirector
-<i>Layer-based UI manager with focus stack, popup system, animations, modal control, and collision management. Track any layer as a named screen, popup, or tooltip - then open, close, and navigate between them with simple actions.</i> <br>
+<i>Turn layers into screens, popups, tooltips and HUDs. Go to a screen, go back, show a popup or pause the game with one action each, with opening and closing animations.</i> <br>
 ### Version 1.4.0.0
 
 [<img src="https://placehold.co/200x50/4493f8/FFF?text=Download&font=montserrat" width="200"/>](https://github.com/SalmanShhh/C3Addon_UIDirector/releases/download/salmanshh_uidirector-1.4.0.0.c3addon/salmanshh_uidirector-1.4.0.0.c3addon)
@@ -35,95 +35,105 @@ npm run dev
 ```
 
 ## Examples Files
+| Description | Download |
+| --- | --- |
+| UI Director Example | [<img src="https://placehold.co/120x30/4493f8/FFF?text=Download&font=montserrat" width="120"/>](https://github.com/SalmanShhh/C3Addon_UIDirector/raw/refs/heads/main/examples/UI%20Director%20Example.c3p) |
 
 ---
 ## Properties
 | Property Name | Description | Type |
 | --- | --- | --- |
-| UI Container Layer | Name of the group layer in your layout that contains all managed UI sublayers. Example: if your group layer is called "UI", enter "UI" here. Leave blank to search the whole layout. | text |
-| Transitions | Transition-related defaults. | group |
-| Default Animation | The default transition animation played when showing or hiding a layer. Can be overridden per-layer with the Set animation action. | combo |
-| Default Duration (ms) | How long the default transition animation takes, in milliseconds. Example: 200 = a quick 0.2 second fade. | integer |
-| Default Easing | The easing curve applied to the default animation. EaseOut feels snappy and responsive; EaseInOut feels smooth. | combo |
-| Anchored Objects | How slide and scale transitions treat objects with the Anchor behavior. "Move with layer" slides/scales them along with everything else; "Stay in place" keeps them where they are and animates only the objects attached to them. | combo |
-| Modal / Dim | Modal dim layer settings. | group |
-| Dim Layer | Optional. The name of a layer inside your UI container to use as a dim/scrim overlay. UIDirector will show this layer at the set opacity whenever a modal screen or popup is active, and hide it when none are. Leave blank to disable. | text |
-| Dim Opacity | The opacity of the dim layer when it is active (0 = invisible, 1 = fully opaque). Default is 0.5 (50% semi-transparent). Only applies when Dim Layer is set; ignored otherwise. | percent |
-| Behavior | Global behavior settings. | group |
-| Persist Across Layouts | If enabled, UIDirector remembers tracked layers and their states when the layout changes. Layer references are re-resolved on the new layout. | check |
-| Debug Mode | If enabled, UIDirector logs all operations to the browser console (F12 -> Console). Useful during development - turn off before release. | check |
+| UI Container Layer | The layer that holds your screens, popups and tooltips as sub-layers. Leave blank to use the whole layout. | text |
+| Animation | The animation layers open and close with. | group |
+| Default Animation | The animation layers open and close with, unless Set up layer or Set animation picks another. | combo |
+| Default Duration (ms) | How long the animation takes, in milliseconds. 1000 is one second. | integer |
+| Default Easing | How the animation speeds up and slows down. | combo |
+| Anchored Objects | What slide and scale animations do with objects that have the Anchor behavior. Stay in place animates only the objects attached to them. | combo |
+| Dimming | Darken what is behind a screen or popup. | group |
+| Dim Layer | A layer to show behind the open popup or screen, usually filled with black. Leave blank for none. | text |
+| Dim Opacity | The opacity of the dim layer while it is shown. | percent |
+| Other | Other settings. | group |
+| Persist Across Layouts | Keep screens and popups open when the layout changes. When off, they close with the layout. | check |
+| Debug Mode | Write what UIDirector does to the browser console (F12). | check |
 
 
 ---
 ## Actions
 | Action | Description | Params
 | --- | --- | --- |
-| Set animation | Overrides the open/close animation for a single layer: type, duration, easing, and whether back-navigation mirrors the direction. Configure once; it plays automatically on every show and hide. | Layer name             *(string)* <br>Animation type             *(combo)* <br>Duration (ms)             *(number)* <br>Easing             *(combo)* <br>Mirror on back             *(boolean)* <br> |
-| Set data | Stores a custom key/value on a tracked layer. Read it back with the LayerData expression. Use to attach context like a selected item ID to a screen. | Layer name             *(string)* <br>Key             *(string)* <br>Value             *(string)* <br> |
-| Set input enabled | Toggles a layer's interactivity (isInteractive) without changing its visuals. Use to temporarily block buttons during an animation or loading. | Layer name             *(string)* <br>Enabled             *(boolean)* <br> |
-| Set layer state | Changes a layer directly to visible, hidden, or disabled, playing the layer's animation. Use to show or hide a HUD element or grey out a panel without touching the focus stack. | Layer name             *(string)* <br>State             *(combo)* <br> |
-| Set modal | Sets whether a screen blocks input on all other screens while it is active. Use to make fullscreen menus modal. | Layer name             *(string)* <br>Blocks others             *(boolean)* <br> |
-| Set timescale | Controls playback speed tied to a layer. Objects timescale changes the speed of every object on the layer now (1 = normal, 0 = frozen, -1 = no change). Game-while-open is stored and auto-applied to the whole game when this layer opens, then restored on close (-1 = off). Pass 1 / 1 to clear. Tip: objects 1 + game-while-open 0 keeps the menu animated while the game freezes behind it. | Layer name             *(string)* <br>Objects timescale             *(number)* <br>Game-while-open timescale             *(number)* <br> |
-| Sync collisions | Enables or disables automatic collision syncing on a layer: when on, object collisions are disabled while the layer is hidden/disabled and restored when it shows. Use to stop invisible UI from blocking game clicks. | Layer name             *(string)* <br>Enabled             *(boolean)* <br> |
-| Go back | Returns to the previous screen, like a Back button. Pops the focus stack with animation; does nothing if the stack is empty. Use for the Escape key or back arrows. |  |
-| Go to first screen | Clears the navigation history and returns to the root (first) screen. Use for a 'Main Menu' shortcut from deep inside nested menus. |  |
-| Go to screen | Navigates to a screen. Push remembers the current screen so the player can go back; Replace swaps without remembering; Return to unwinds the history back to this screen. | Layer name             *(string)* <br>Mode             *(combo)* <br> |
-| Go to screen with data | Stores a key/value on the target screen and then navigates to it (Push). Read the value back with the LayerData expression. Use to pass context like a selected item into the screen. | Layer name             *(string)* <br>Key             *(string)* <br>Value             *(string)* <br> |
-| Popup | Shows or hides a popup overlay above the current screen. Show timed auto-dismisses after the given milliseconds; Hide all closes every open popup. Duration is only used by Show timed. | Mode             *(combo)* <br>Layer name             *(string)* <br>Duration (ms)             *(number)* <br> |
-| Tooltip | Shows or hides a tooltip. Only one tooltip is visible at a time — showing a new one hides the previous. Hide active hides whichever tooltip is currently showing. | Mode             *(combo)* <br>Layer name             *(string)* <br> |
-| Setup layer | Registers a layer with UIDirector as a screen, popup, or tooltip with sensible defaults. Call once at the start for each UI layer you want to manage. | Layer name             *(string)* <br>Role             *(combo)* <br> |
-| Setup layer (advanced) | Registers a layer with full control over modal blocking and collision syncing. Use when the defaults from Setup layer are not what you want. | Layer name             *(string)* <br>Role             *(combo)* <br>Modal (blocks others)             *(boolean)* <br>Sync collisions             *(boolean)* <br> |
-| Setup layer with transition | Registers a layer and gives it its own open/close animation in one step. Any option left as Use plugin default follows the matching Transitions property. | Layer name             *(string)* <br>Role             *(combo)* <br>Animation type             *(combo)* <br>Duration (ms)             *(number)* <br>Easing             *(combo)* <br>Mirror on back             *(boolean)* <br> |
-| Untrack | Stops UIDirector from managing a layer. Leave the name blank to untrack everything and clear all stacks. | Layer name             *(string)* <br> |
-| Finish animation | Instantly completes a layer's running transition (and any per-object animations). Leave the name blank to finish every running animation at once. Use to skip transitions on a fast-forward or skip button. | Layer name             *(string)* <br> |
+| Set animation | Set the animation a layer opens and closes with, instead of the default one. | Layer             *(string)* <br>Animation             *(combo)* <br>Duration (ms)             *(number)* <br>Easing             *(combo)* <br>Reverse on back             *(boolean)* <br> |
+| Set layer data | Store a value on a layer. Read it with the LayerData expression. | Layer             *(string)* <br>Key             *(string)* <br>Value             *(string)* <br> |
+| Set game time scale while open | Pause or slow the game while a screen or popup is open. The time scale is put back when it closes. | Layer             *(string)* <br>Time scale             *(number)* <br> |
+| Set input enabled | Deprecated. Use the System action Set layer interactive, or Set visible: Disabled instead. | Layer name             *(string)* <br>Enabled             *(boolean)* <br> |
+| Set visible | Show, hide or disable a layer that is always there, like a HUD. For screens and popups use Go to screen and Show popup. | Layer             *(string)* <br>Visibility             *(combo)* <br> |
+| Set block input behind | Set whether an open screen stops the other screens from being clicked. On by default. | Layer             *(string)* <br>Block input             *(boolean)* <br> |
+| Set animation by tag | Set the animation of every layer with a tag. Layers with an animation of their own keep it. | Tags             *(string)* <br>Animation             *(combo)* <br>Duration (ms)             *(number)* <br>Easing             *(combo)* <br>Reverse on back             *(boolean)* <br> |
+| Set timescale | Deprecated. Use Set game time scale while open instead. | Layer name             *(string)* <br>Objects timescale             *(number)* <br>Game-while-open timescale             *(number)* <br> |
+| Set collisions off when hidden | Set whether objects on the layer stop colliding while it is hidden, disabled or behind another screen. | Layer             *(string)* <br>Collisions off             *(boolean)* <br> |
+| Go back | Close the current screen and return to the one before it. |  |
+| Go to first screen | Close every screen except the first one that was opened. |  |
+| Go to screen | Open a screen. The current screen stays in the back history unless it is replaced. | Layer             *(string)* <br>Mode             *(combo)* <br> |
+| Go to screen with data | Deprecated. Use Set layer data followed by Go to screen instead. | Layer name             *(string)* <br>Key             *(string)* <br>Value             *(string)* <br> |
+| Hide popup or tooltip | Hide a popup, a tooltip or the notifications of a layer. | Layer             *(string)* <br> |
+| Popup | Deprecated. Use Show popup and Hide popup instead. | Mode             *(combo)* <br>Layer name             *(string)* <br>Duration (ms)             *(number)* <br> |
+| Show notification | Show a message that leaves by itself. Several at once stack up. The game stays playable. | Layer             *(string)* <br>Text             *(any)* <br>Seconds             *(number)* <br> |
+| Show popup or tooltip | Show a popup or tooltip in front of everything else. Showing a tooltip hides the previous one. | Layer             *(string)* <br>Seconds             *(number)* <br> |
+| Tooltip | Deprecated. Use Show popup and Hide popup instead. | Mode             *(combo)* <br>Layer name             *(string)* <br> |
+| Setup layer | Deprecated. Use Set up layer instead. | Layer name             *(string)* <br>Role             *(combo)* <br> |
+| Setup layer (advanced) | Deprecated. Use Set up layer, Set block input behind and Set collisions off when hidden instead. | Layer name             *(string)* <br>Role             *(combo)* <br>Modal (blocks others)             *(boolean)* <br>Sync collisions             *(boolean)* <br> |
+| Setup layer with transition | Deprecated. Use Set up layer and Set animation instead. | Layer name             *(string)* <br>Role             *(combo)* <br>Animation type             *(combo)* <br>Duration (ms)             *(number)* <br>Easing             *(combo)* <br>Mirror on back             *(boolean)* <br> |
+| Stop managing layer | Make UIDirector forget a layer, leaving it as it is now. | Layer             *(string)* <br> |
+| Set up layer | Choose what a layer is used for and hide it until it is opened. Use on start of layout. | Layer             *(string)* <br>Use as             *(combo)* <br>Animation             *(combo)* <br>Tags             *(string)* <br> |
+| Skip animation | Jump to the end of an opening or closing animation. | Layer             *(string)* <br> |
 
 
 ---
 ## Conditions
 | Condition | Description | Params
 | --- | --- | --- |
-| Layer accepts input | True when the layer's isInteractive is on (it accepts clicks and touches). Use to guard button logic so it only runs when the layer is interactive. | Layer name *(string)* <br> |
-| Layer blocks other screens | True when this layer is modal (blocks input on all other screens while active). Use to decide whether a dimmed overlay should appear. | Layer name *(string)* <br> |
-| Layer is animating | True while a layer is playing its show/hide transition animation. Use to disable buttons until the screen finishes sliding in. | Layer name *(string)* <br> |
-| Layer is in state | True when a layer's current state matches the chosen one. Use to check a layer before acting on it. | Layer name *(string)* <br>State *(combo)* <br> |
-| Layer is ready | True when a layer is visible or focused AND not mid-animation. Use to only allow button clicks once a screen has fully appeared. | Layer name *(string)* <br> |
-| Layer is visible | True when the layer and all its parents are visible (includes disabled layers). Use to check if a HUD or panel is currently on screen. | Layer name *(string)* <br> |
-| Can go back | True when there is a previous screen to return to. Use to show or hide a Back button. UIForge checks this before driving back-navigation. |  |
-| No screens are open | True when the focus stack is empty. Use to detect when the player has backed out of all menus. |  |
-| Screen is the active screen | True when this screen is on top of the focus stack. Use to show controls that only appear on a specific screen. | Layer name *(string)* <br> |
-| Screen is in navigation history | True when this screen appears anywhere in the focus stack. Use to avoid navigating to a screen that is already open. | Layer name *(string)* <br> |
-| On screen hidden | Triggers when a screen leaves the focus stack (e.g. after Go back). Use PreviousScreen inside. Good for resuming music or cleaning up after leaving a screen. | Layer name *(string)* <br> |
-| On screen shown | Triggers when a screen becomes the active screen. Use FocusedLayer / PreviousScreen inside. Good for playing a sound or starting an intro effect. | Layer name *(string)* <br> |
-| Any popup is visible | True when one or more popups are open. Use to dim the background or block input while a dialog is showing. |  |
-| A tooltip is visible | True when a tooltip is currently showing. Use to suppress other hover effects while a tooltip is up. |  |
-| On popup closed | Triggers when a popup hides. Use to check the player's choice after a confirmation dialog. | Layer name *(string)* <br> |
-| On popup opened | Triggers when a popup becomes visible. Use TopPopup inside. Good for playing a sound or dimming the background. | Layer name *(string)* <br> |
-| Layer is tracked | True if UIDirector is managing this layer. Use as a safety check before calling other actions on it. | Layer name *(string)* <br> |
-| On any layer state changed | Triggers whenever any layer changes state. Use with LastChangedLayer and LastChangedState for global UI tracking. Companion addons poll these to follow the active screen. |  |
-| On layer closed | Triggers after a layer finishes its closing animation. A safe point to clean up or stop timers once the layer is fully gone. | Layer name *(string)* <br> |
-| On layer closing | Triggers when a layer starts its closing animation. Good for fading out music or starting a parallel exit effect. | Layer name *(string)* <br> |
-| On layer opened | Triggers after a layer finishes its opening animation. A safe point to enable controls or start effects once the layer is fully visible. | Layer name *(string)* <br> |
-| On layer opening | Triggers when a layer starts its opening animation. Use LayerAnimProgress / LayerAnimDirection inside. Good for starting music or parallel intro effects. | Layer name *(string)* <br> |
-| On layer state changed | Triggers after a specific layer finishes changing state. Use LayerState / PreviousLayerState inside. Good for logic that depends on the final state. | Layer name *(string)* <br> |
+| Layer accepts input | Deprecated. Use Is in state: Accepting input instead. | Layer name *(string)* <br> |
+| Layer blocks other screens | Deprecated. Use Is in state: Blocking input behind instead. | Layer name *(string)* <br> |
+| Layer is animating | Deprecated. Use Is in state: Animating instead. | Layer name *(string)* <br> |
+| Is in state | Check the state of a layer. | Layer *(string)* <br>State *(combo)* <br> |
+| Layer is ready | Deprecated. Use Is in state: Fully open instead. | Layer name *(string)* <br> |
+| Is open | True if a screen, popup, tooltip or other layer is visible, or shows a notification. | Layer *(string)* <br> |
+| Can go back | True while any screen is open, including the first. For a Back button, compare ScreenCount to 1 instead. |  |
+| No screens are open | Deprecated. Use ScreenCount = 0 instead. |  |
+| Is current screen | True if the screen is the one in front. | Layer *(string)* <br> |
+| Screen is in navigation history | Deprecated. Use Is in state: In back history instead. | Layer name *(string)* <br> |
+| On screen hidden | Deprecated. Use On closed instead. | Layer name *(string)* <br> |
+| On screen shown | Deprecated. Use On opened instead. | Layer name *(string)* <br> |
+| Is any popup open | True if one or more popups are open. |  |
+| A tooltip is visible | Deprecated. Use ActiveTooltip ≠ "" instead. |  |
+| On popup closed | Deprecated. Use On closed instead. | Layer name *(string)* <br> |
+| On popup opened | Deprecated. Use On opened instead. | Layer name *(string)* <br> |
+| Layer is tracked | Deprecated. Use Is in state: Set up instead. | Layer name *(string)* <br> |
+| On any layer state changed | Deprecated. Use On state changed with a blank layer instead. |  |
+| On closed | Triggered when a layer is fully closed, after its animation. | Layer *(string)* <br> |
+| On closing | Triggered when a screen, popup or other layer starts to close. | Layer *(string)* <br> |
+| On opened | Triggered when a layer is fully open, after its animation. | Layer *(string)* <br> |
+| On opening | Triggered when a screen, popup or other layer starts to open. | Layer *(string)* <br> |
+| On state changed | Triggered when a layer's state changes. Use LastChangedLayer and LastChangedState to see what changed. | Layer *(string)* <br> |
 
 
 ---
 ## Expressions
 | Expression | Description | Return Type | Params
 | --- | --- | --- | --- |
-| LayerData | Returns a stored custom value from a layer by key, or empty. Use to read data set with Set data or Go to screen with data. | string | Layer name *(string)* <br>Key *(string)* <br> | 
-| LayerRole | Returns a layer's role: 'normal', 'popup', 'tooltip', or empty if untracked. Use for debug displays or role-specific logic. | string | Layer name *(string)* <br> | 
-| LayerState | Returns a layer's current state: 'visible', 'hidden', 'disabled', 'focused', or empty if untracked. Use for debug displays or conditional logic. | string | Layer name *(string)* <br> | 
-| PreviousLayerState | Returns the state a layer was in before its last change, or empty. Use to restore a layer after a temporary change. | string | Layer name *(string)* <br> | 
-| CurrentScreen | Returns the name of the active screen, or empty if none. Use for screen-specific logic or debug displays. | string |  | 
-| FocusedLayer | Returns the name of the active (focused) screen, or empty if none. Alias of CurrentScreen. Polled alongside LastChangedLayer by companion addons. | string |  | 
-| FocusStackDepth | How many screens are currently in the focus stack. 0 = none, 1 = one screen, 2+ = deeper. Use for breadcrumbs or depth indicators. | number |  | 
-| PreviousScreen | Returns the name of the screen directly below the active one in the stack, or empty. Use for breadcrumbs or 'Back to X' button labels. | string |  | 
-| ActiveTooltip | Returns the name of the visible tooltip, or empty if none. Use for custom logic based on which tooltip is showing. | string |  | 
-| TopPopup | Returns the name of the topmost open popup, or empty if none. Use to check which dialog the player is looking at. | string |  | 
-| CountTrackedLayers | Returns the total number of layers currently tracked by UIDirector. Use with GetTrackedLayerByIndex in a Repeat loop to iterate all tracked layers. | number |  | 
-| GetTrackedLayerByIndex | Returns the name of a tracked layer at the given zero-based index. Use with CountTrackedLayers in a Repeat loop to iterate all tracked layers. | string | Index *(number)* <br> | 
-| LastChangedLayer | Returns the name of the layer whose state most recently changed. Use inside state-changed triggers to know which layer fired the event. Polled by companion addons to follow the active screen. | string |  | 
-| LastChangedState | Returns the new state of the most recently changed layer. Use inside state-changed triggers to react differently to 'hidden' vs 'visible'. Polled by companion addons. | string |  | 
-| LayerAnimDirection | Returns a layer's animation direction: 'opening', 'closing', or empty. Use to play different sounds based on whether a screen is coming in or going out. | string | Layer name *(string)* <br> | 
-| LayerAnimProgress | Returns a layer's animation progress from 0 to 1 (0 if idle). Use to sync custom effects like fading music with a screen's transition. | number | Layer name *(string)* <br> | 
+| LayerData | A value stored with Set layer data, or an empty string if there is none. | string | Layer *(string)* <br>Key *(string)* <br> | 
+| LayerRole | What the layer was set up as: "normal" for a screen or HUD, "popup", "tooltip" or "notification". | string | Layer *(string)* <br> | 
+| LayerState | The state of the layer: "visible", "hidden", "disabled", or "focused" for the current screen. | string | Layer *(string)* <br> | 
+| PreviousLayerState | The state the layer was in before its last change. | string | Layer name *(string)* <br> | 
+| CurrentScreen | The name of the current screen, or an empty string if no screen is open. | string |  | 
+| FocusedLayer | Deprecated. Use CurrentScreen instead. | string |  | 
+| FocusStackDepth | Deprecated. Use ScreenCount instead. | number |  | 
+| PreviousScreen | The name of the screen that Go back returns to, or an empty string if there is none. | string |  | 
+| ScreenCount | The number of screens open. Above 1 means there is a screen to go back to. | number |  | 
+| ActiveTooltip | The name of the tooltip being shown, or an empty string if there is none. | string |  | 
+| TopPopup | The name of the popup in front, or an empty string if no popup is open. | string |  | 
+| CountTrackedLayers | The number of layers that are set up. | number |  | 
+| GetTrackedLayerByIndex | The name of a layer that is set up, by its zero-based index. | string | Index *(number)* <br> | 
+| LastChangedLayer | The name of the layer that last opened, closed or changed. Use it in the triggers of this category. | string |  | 
+| LastChangedState | The state that layer changed to, such as "focused", "visible" or "hidden". | string |  | 
+| LayerAnimDirection | Deprecated. Use On opening and On closing instead. | string | Layer name *(string)* <br> | 
+| LayerAnimProgress | How far the layer's animation has played, from 0 to 1. | number | Layer *(string)* <br> | 

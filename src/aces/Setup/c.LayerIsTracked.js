@@ -2,11 +2,11 @@ export const config = {
   listName: "Layer is tracked",
   displayText: "Layer {0} is tracked",
   description:
-    "True if UIDirector is managing this layer. Use as a safety check before calling other actions on it.",
+    "Deprecated. Use Is in state: Set up instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

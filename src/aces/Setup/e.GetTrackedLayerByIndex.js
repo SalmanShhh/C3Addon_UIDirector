@@ -1,9 +1,9 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns the name of a tracked layer at the given zero-based index. Use with CountTrackedLayers in a Repeat loop to iterate all tracked layers.",
+    "The name of a layer that is set up, by its zero-based index.",
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "index",

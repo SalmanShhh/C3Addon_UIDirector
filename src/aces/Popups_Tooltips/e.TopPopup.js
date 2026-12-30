@@ -1,7 +1,7 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns the name of the topmost open popup, or empty if none. Use to check which dialog the player is looking at.",
+    "The name of the popup in front, or an empty string if no popup is open.",
   highlight: false,
   isDeprecated: false,
   params: [],

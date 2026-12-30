@@ -2,10 +2,10 @@ export const config = {
   listName: "Set input enabled",
   displayText: "Set {0} input enabled: {1}",
   description:
-    "Toggles a layer's interactivity (isInteractive) without changing its visuals. Use to temporarily block buttons during an animation or loading.",
+    "Deprecated. Use the System action Set layer interactive, or Set visible: Disabled instead.",
   isAsync: false,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

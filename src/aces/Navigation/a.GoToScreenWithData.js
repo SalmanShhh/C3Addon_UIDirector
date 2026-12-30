@@ -2,10 +2,10 @@ export const config = {
   listName: "Go to screen with data",
   displayText: "Go to screen {0}, set {1} = {2}",
   description:
-    "Stores a key/value on the target screen and then navigates to it (Push). Read the value back with the LayerData expression. Use to pass context like a selected item into the screen.",
+    "Deprecated. Use Set layer data followed by Go to screen instead.",
   isAsync: false,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

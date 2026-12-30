@@ -1,9 +1,9 @@
 export const config = {
   returnType: "number",
   description:
-    "Returns the total number of layers currently tracked by UIDirector. Use with GetTrackedLayerByIndex in a Repeat loop to iterate all tracked layers.",
+    "The number of layers that are set up.",
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [],
 };
 

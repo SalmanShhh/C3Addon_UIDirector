@@ -2,11 +2,11 @@ export const config = {
   listName: "Layer is animating",
   displayText: "Layer {0} is animating",
   description:
-    "True while a layer is playing its show/hide transition animation. Use to disable buttons until the screen finishes sliding in.",
+    "Deprecated. Use Is in state: Animating instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

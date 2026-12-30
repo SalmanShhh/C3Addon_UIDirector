@@ -2,10 +2,10 @@ export const config = {
   listName: "On popup opened",
   displayText: "On popup {0} opened",
   description:
-    "Triggers when a popup becomes visible. Use TopPopup inside. Good for playing a sound or dimming the background.",
+    "Deprecated. Use On opened instead.",
   isTrigger: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

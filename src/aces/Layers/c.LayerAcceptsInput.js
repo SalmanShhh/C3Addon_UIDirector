@@ -2,11 +2,11 @@ export const config = {
   listName: "Layer accepts input",
   displayText: "Layer {0} accepts input",
   description:
-    "True when the layer's isInteractive is on (it accepts clicks and touches). Use to guard button logic so it only runs when the layer is interactive.",
+    "Deprecated. Use Is in state: Accepting input instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

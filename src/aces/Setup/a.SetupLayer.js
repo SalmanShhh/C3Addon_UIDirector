@@ -2,10 +2,10 @@ export const config = {
   listName: "Setup layer",
   displayText: "Setup {0} as {1}",
   description:
-    "Registers a layer with UIDirector as a screen, popup, or tooltip with sensible defaults. Call once at the start for each UI layer you want to manage.",
+    "Deprecated. Use Set up layer instead.",
   isAsync: false,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

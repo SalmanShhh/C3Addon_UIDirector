@@ -1,8 +1,8 @@
 export const config = {
-  listName: "Layer is in state",
-  displayText: "Layer {0} is in state {1}",
+  listName: "Is in state",
+  displayText: "{0} is {1}",
   description:
-    "True when a layer's current state matches the chosen one. Use to check a layer before acting on it.",
+    "Check the state of a layer.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
@@ -10,22 +10,28 @@ export const config = {
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to check.",
+      name: "Layer",
+      desc: "The name of a layer that is set up.",
       type: "string",
       initialValue: '""',
     },
     {
       id: "state",
       name: "State",
-      desc: "The state to check against.",
+      desc: "Fully open: visible and not animating. In back history: a screen that is open, in front or not.",
       type: "combo",
       initialValue: "visible",
       items: [
         { visible: "Visible" },
         { hidden: "Hidden" },
         { disabled: "Disabled" },
-        { focused: "Focused" },
+        { focused: "Current screen" },
+        { ready: "Fully open" },
+        { animating: "Animating" },
+        { interactive: "Accepting input" },
+        { inhistory: "In back history" },
+        { blocking: "Blocking input behind" },
+        { setup: "Set up" },
       ],
     },
   ],
@@ -34,6 +40,9 @@ export const config = {
 export const expose = false;
 
 export default function (layerName, state) {
-  const stateKeys = ["visible", "hidden", "disabled", "focused"];
-  return (this._layers.get(layerName)?.state ?? "") === this._combo(state, stateKeys);
+  const stateKeys = [
+    "visible", "hidden", "disabled", "focused", "ready", "animating",
+    "interactive", "inhistory", "blocking", "setup",
+  ];
+  return this._layerIs(layerName, this._combo(state, stateKeys));
 }

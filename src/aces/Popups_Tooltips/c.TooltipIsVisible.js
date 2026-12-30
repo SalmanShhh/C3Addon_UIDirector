@@ -2,11 +2,11 @@ export const config = {
   listName: "A tooltip is visible",
   displayText: "A tooltip is visible",
   description:
-    "True when a tooltip is currently showing. Use to suppress other hover effects while a tooltip is up.",
+    "Deprecated. Use ActiveTooltip ≠ \"\" instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [],
 };
 

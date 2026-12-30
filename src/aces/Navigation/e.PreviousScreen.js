@@ -1,7 +1,7 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns the name of the screen directly below the active one in the stack, or empty. Use for breadcrumbs or 'Back to X' button labels.",
+    "The name of the screen that Go back returns to, or an empty string if there is none.",
   highlight: false,
   isDeprecated: false,
   params: [],

@@ -2,11 +2,11 @@ export const config = {
   listName: "No screens are open",
   displayText: "No screens are open",
   description:
-    "True when the focus stack is empty. Use to detect when the player has backed out of all menus.",
+    "Deprecated. Use ScreenCount = 0 instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [],
 };
 

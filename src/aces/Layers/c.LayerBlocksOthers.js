@@ -2,11 +2,11 @@ export const config = {
   listName: "Layer blocks other screens",
   displayText: "Layer {0} blocks other screens",
   description:
-    "True when this layer is modal (blocks input on all other screens while active). Use to decide whether a dimmed overlay should appear.",
+    "Deprecated. Use Is in state: Blocking input behind instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

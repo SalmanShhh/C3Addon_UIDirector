@@ -1,23 +1,23 @@
 export const config = {
-  listName: "Sync collisions",
-  displayText: "Set {0} collision sync: {1}",
+  listName: "Set collisions off when hidden",
+  displayText: "Set {0} collisions off when hidden: {1}",
   description:
-    "Enables or disables automatic collision syncing on a layer: when on, object collisions are disabled while the layer is hidden/disabled and restored when it shows. Use to stop invisible UI from blocking game clicks.",
+    "Set whether objects on the layer stop colliding while it is hidden, disabled or behind another screen.",
   isAsync: false,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to configure.",
+      name: "Layer",
+      desc: "The name of a layer that is set up.",
       type: "string",
       initialValue: '""',
     },
     {
       id: "enabled",
-      name: "Enabled",
-      desc: "True = automatically manage collisionsEnabled on instances. False = leave collision states unchanged.",
+      name: "Collisions off",
+      desc: "Whether to turn collisions off while the layer is hidden.",
       type: "boolean",
       initialValue: "false",
     },

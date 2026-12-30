@@ -1,9 +1,9 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns the name of the active (focused) screen, or empty if none. Alias of CurrentScreen. Polled alongside LastChangedLayer by companion addons.",
+    "Deprecated. Use CurrentScreen instead.",
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [],
 };
 

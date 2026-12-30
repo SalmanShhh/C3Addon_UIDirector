@@ -1,30 +1,30 @@
 export const config = {
-  listName: "Set data",
-  displayText: "Set {0} data {1} = {2}",
+  listName: "Set layer data",
+  displayText: "Set {0} data {1} to {2}",
   description:
-    "Stores a custom key/value on a tracked layer. Read it back with the LayerData expression. Use to attach context like a selected item ID to a screen.",
+    "Store a value on a layer. Read it with the LayerData expression.",
   isAsync: false,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to store data on.",
+      name: "Layer",
+      desc: "The name of a layer that is set up.",
       type: "string",
       initialValue: '""',
     },
     {
       id: "key",
       name: "Key",
-      desc: "The data key to store.",
+      desc: "The name of the value.",
       type: "string",
       initialValue: '""',
     },
     {
       id: "value",
       name: "Value",
-      desc: "The value to store under the key.",
+      desc: "The value to store.",
       type: "string",
       initialValue: '""',
     },

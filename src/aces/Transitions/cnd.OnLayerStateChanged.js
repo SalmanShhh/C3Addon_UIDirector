@@ -1,16 +1,16 @@
 export const config = {
-  listName: "On layer state changed",
-  displayText: "On layer {0} state changed",
+  listName: "On state changed",
+  displayText: "On {0} state changed",
   description:
-    "Triggers after a specific layer finishes changing state. Use LayerState / PreviousLayerState inside. Good for logic that depends on the final state.",
+    "Triggered when a layer's state changes. Use LastChangedLayer and LastChangedState to see what changed.",
   isTrigger: true,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The layer to watch for state changes.",
+      name: "Layer",
+      desc: "The name of the layer. Leave blank (\"\") for any layer.",
       type: "string",
       initialValue: '""',
     },
@@ -20,5 +20,5 @@ export const config = {
 export const expose = false;
 
 export default function (layerName) {
-  return this._lastChangedLayer === layerName;
+  return this._isLastChanged(layerName);
 }

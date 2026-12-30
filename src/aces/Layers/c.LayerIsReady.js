@@ -2,11 +2,11 @@ export const config = {
   listName: "Layer is ready",
   displayText: "Layer {0} is ready",
   description:
-    "True when a layer is visible or focused AND not mid-animation. Use to only allow button clicks once a screen has fully appeared.",
+    "Deprecated. Use Is in state: Fully open instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

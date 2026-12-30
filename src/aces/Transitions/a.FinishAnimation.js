@@ -1,16 +1,16 @@
 export const config = {
-  listName: "Finish animation",
-  displayText: "Finish animation on {0}",
+  listName: "Skip animation",
+  displayText: "Skip animation of {0}",
   description:
-    "Instantly completes a layer's running transition (and any per-object animations). Leave the name blank to finish every running animation at once. Use to skip transitions on a fast-forward or skip button.",
+    "Jump to the end of an opening or closing animation.",
   isAsync: false,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: 'The tracked layer whose animation to finish. Pass an empty string ("") to finish all running animations.',
+      name: "Layer",
+      desc: "The name of the layer. Leave blank (\"\") for any layer.",
       type: "string",
       initialValue: '""',
     },

@@ -1,8 +1,8 @@
 export const config = {
-  listName: "Layer is visible",
-  displayText: "Layer {0} is visible",
+  listName: "Is open",
+  displayText: "{0} is open",
   description:
-    "True when the layer and all its parents are visible (includes disabled layers). Use to check if a HUD or panel is currently on screen.",
+    "True if a screen, popup, tooltip or other layer is visible, or shows a notification.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
@@ -10,8 +10,8 @@ export const config = {
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to check.",
+      name: "Layer",
+      desc: "The name of a layer that is set up.",
       type: "string",
       initialValue: '""',
     },
@@ -21,5 +21,5 @@ export const config = {
 export const expose = false;
 
 export default function (layerName) {
-  return this._layers.get(layerName)?.ref?.isSelfAndParentsVisible ?? false;
+  return this._isLayerShown(layerName);
 }

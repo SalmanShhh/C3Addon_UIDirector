@@ -1,8 +1,8 @@
 export const config = {
   listName: "Go to first screen",
-  displayText: "Reset to the first screen",
+  displayText: "Go to first screen",
   description:
-    "Clears the navigation history and returns to the root (first) screen. Use for a 'Main Menu' shortcut from deep inside nested menus.",
+    "Close every screen except the first one that was opened.",
   isAsync: false,
   highlight: false,
   isDeprecated: false,

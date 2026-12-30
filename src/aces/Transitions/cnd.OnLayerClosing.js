@@ -1,16 +1,16 @@
 export const config = {
-  listName: "On layer closing",
-  displayText: "On layer {0} closing",
+  listName: "On closing",
+  displayText: "On {0} closing",
   description:
-    "Triggers when a layer starts its closing animation. Good for fading out music or starting a parallel exit effect.",
+    "Triggered when a screen, popup or other layer starts to close.",
   isTrigger: true,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The layer to watch.",
+      name: "Layer",
+      desc: "The name of the layer. Leave blank (\"\") for any layer.",
       type: "string",
       initialValue: '""',
     },
@@ -20,5 +20,5 @@ export const config = {
 export const expose = false;
 
 export default function (layerName) {
-  return this._lastChangedLayer === layerName;
+  return this._isLastChanged(layerName);
 }

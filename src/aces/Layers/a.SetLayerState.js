@@ -1,23 +1,23 @@
 export const config = {
-  listName: "Set layer state",
-  displayText: "Set {0} to {1}",
+  listName: "Set visible",
+  displayText: "Set {0} {1}",
   description:
-    "Changes a layer directly to visible, hidden, or disabled, playing the layer's animation. Use to show or hide a HUD element or grey out a panel without touching the focus stack.",
+    "Show, hide or disable a layer that is always there, like a HUD. For screens and popups use Go to screen and Show popup.",
   isAsync: false,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to change.",
+      name: "Layer",
+      desc: "The name of a layer that is set up.",
       type: "string",
       initialValue: '""',
     },
     {
       id: "state",
-      name: "State",
-      desc: "Visible (shown + interactive), Hidden (not shown), or Disabled (shown but input blocked).",
+      name: "Visibility",
+      desc: "Disabled keeps the layer visible but ignores clicks and touches on it.",
       type: "combo",
       initialValue: "visible",
       items: [

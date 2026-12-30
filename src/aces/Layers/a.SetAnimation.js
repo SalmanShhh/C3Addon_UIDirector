@@ -1,23 +1,23 @@
 export const config = {
   listName: "Set animation",
-  displayText: "Set {0} animation {1}, {2} ms, {3}, mirror on back {4}",
+  displayText: "Set {0} animation to {1} ({2} ms, {3}, reverse on back: {4})",
   description:
-    "Overrides the open/close animation for a single layer: type, duration, easing, and whether back-navigation mirrors the direction. Configure once; it plays automatically on every show and hide.",
+    "Set the animation a layer opens and closes with, instead of the default one.",
   isAsync: false,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to configure.",
+      name: "Layer",
+      desc: "The name of a layer that is set up.",
       type: "string",
       initialValue: '""',
     },
     {
       id: "type",
-      name: "Animation type",
-      desc: "The transition animation to play when this layer opens or closes.",
+      name: "Animation",
+      desc: "The animation to play when the layer opens and closes.",
       type: "combo",
       initialValue: "fade",
       items: [
@@ -41,7 +41,7 @@ export const config = {
     {
       id: "easing",
       name: "Easing",
-      desc: "The easing curve applied to the animation.",
+      desc: "How the animation speeds up and slows down.",
       type: "combo",
       initialValue: "easeOut",
       items: [
@@ -60,8 +60,8 @@ export const config = {
     },
     {
       id: "mirrorOnBack",
-      name: "Mirror on back",
-      desc: "When true, the closing animation plays in the opposite direction on back-navigation (slide/scale reverse). Ignored for fade and none.",
+      name: "Reverse on back",
+      desc: "Slide or scale the other way when going back.",
       type: "boolean",
       initialValue: "false",
     },

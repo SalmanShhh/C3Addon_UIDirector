@@ -1,16 +1,16 @@
 export const config = {
-  listName: "On layer opening",
-  displayText: "On layer {0} opening",
+  listName: "On opening",
+  displayText: "On {0} opening",
   description:
-    "Triggers when a layer starts its opening animation. Use LayerAnimProgress / LayerAnimDirection inside. Good for starting music or parallel intro effects.",
+    "Triggered when a screen, popup or other layer starts to open.",
   isTrigger: true,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The layer to watch.",
+      name: "Layer",
+      desc: "The name of the layer. Leave blank (\"\") for any layer.",
       type: "string",
       initialValue: '""',
     },
@@ -20,5 +20,5 @@ export const config = {
 export const expose = false;
 
 export default function (layerName) {
-  return this._lastChangedLayer === layerName;
+  return this._isLastChanged(layerName);
 }

@@ -1,9 +1,9 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns the state a layer was in before its last change, or empty. Use to restore a layer after a temporary change.",
+    "The state the layer was in before its last change.",
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

@@ -1,14 +1,14 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns a layer's current state: 'visible', 'hidden', 'disabled', 'focused', or empty if untracked. Use for debug displays or conditional logic.",
+    "The state of the layer: \"visible\", \"hidden\", \"disabled\", or \"focused\" for the current screen.",
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to query.",
+      name: "Layer",
+      desc: "The name of the layer.",
       type: "string",
     },
   ],

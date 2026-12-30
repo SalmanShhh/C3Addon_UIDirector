@@ -2,10 +2,10 @@ export const config = {
   listName: "Popup",
   displayText: "{0} popup {1} (for {2} ms)",
   description:
-    "Shows or hides a popup overlay above the current screen. Show timed auto-dismisses after the given milliseconds; Hide all closes every open popup. Duration is only used by Show timed.",
+    "Deprecated. Use Show popup and Hide popup instead.",
   isAsync: false,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "mode",

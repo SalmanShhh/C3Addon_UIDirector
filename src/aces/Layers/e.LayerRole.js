@@ -1,14 +1,14 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns a layer's role: 'normal', 'popup', 'tooltip', or empty if untracked. Use for debug displays or role-specific logic.",
+    "What the layer was set up as: \"normal\" for a screen or HUD, \"popup\", \"tooltip\" or \"notification\".",
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to query.",
+      name: "Layer",
+      desc: "The name of the layer.",
       type: "string",
     },
   ],

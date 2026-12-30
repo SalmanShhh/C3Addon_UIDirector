@@ -2,10 +2,10 @@ export const config = {
   listName: "On any layer state changed",
   displayText: "On any layer state changed",
   description:
-    "Triggers whenever any layer changes state. Use with LastChangedLayer and LastChangedState for global UI tracking. Companion addons poll these to follow the active screen.",
+    "Deprecated. Use On state changed with a blank layer instead.",
   isTrigger: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [],
 };
 

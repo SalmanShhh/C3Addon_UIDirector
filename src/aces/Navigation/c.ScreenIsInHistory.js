@@ -2,11 +2,11 @@ export const config = {
   listName: "Screen is in navigation history",
   displayText: "Screen {0} is in navigation history",
   description:
-    "True when this screen appears anywhere in the focus stack. Use to avoid navigating to a screen that is already open.",
+    "Deprecated. Use Is in state: In back history instead.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

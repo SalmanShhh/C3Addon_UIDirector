@@ -2,11 +2,10 @@ export const config = {
   listName: "Setup layer with transition",
   displayText: "Setup {0} as {1} with {2}, {3} ms, {4}, mirror on back {5}",
   description:
-    "Registers a layer and gives it its own open/close animation in one step. Any option left as Use plugin default " +
-    "follows the matching Transitions property.",
+    "Deprecated. Use Set up layer and Set animation instead.",
   isAsync: false,
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",

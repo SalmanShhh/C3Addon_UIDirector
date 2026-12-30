@@ -1,23 +1,23 @@
 export const config = {
-  listName: "Set modal",
-  displayText: "Set {0} blocks other screens: {1}",
+  listName: "Set block input behind",
+  displayText: "Set {0} block input behind: {1}",
   description:
-    "Sets whether a screen blocks input on all other screens while it is active. Use to make fullscreen menus modal.",
+    "Set whether an open screen stops the other screens from being clicked. On by default.",
   isAsync: false,
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked normal-role layer to modify.",
+      name: "Layer",
+      desc: "The name of a layer that is set up.",
       type: "string",
       initialValue: '""',
     },
     {
       id: "modal",
-      name: "Blocks others",
-      desc: "True = make all other screens non-interactive while this one is active (restored on close). False = leave them unchanged.",
+      name: "Block input",
+      desc: "Whether the screens behind ignore clicks and touches.",
       type: "boolean",
       initialValue: "true",
     },

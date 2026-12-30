@@ -1,127 +1,103 @@
 # UIDirector - Complete Guide
 
-**UIDirector** is a Construct 3 plugin that turns ordinary group layers into a fully managed UI system. You register a layer once as a **screen**, **popup**, or **tooltip**, then drive visibility, interactivity, Z-order, animations, modal blocking, and back-navigation through a handful of plain actions. You never set layer visible/interactive/Z-order by hand again.
+**UIDirector** is a Construct 3 plugin that turns layers into **screens**, **popups**, **tooltips**, **HUDs** and **notifications**. Go to a screen, go back, show a popup or a message, or pause the game with one action each. UIDirector takes care of visibility, clicks and touches, layer order and the opening and closing animations.
 
-This guide reflects the consolidated **v1.2.0.0 action surface**: related actions are merged into single combo-parameter actions (`Setup layer`, `Go to screen`, `Set layer state`, `Popup`, `Tooltip`), the names are beginner-friendly, and the integration surface other addons rely on (`LastChangedLayer`, `LastChangedState`, `CanGoBack`, `Go back`, and the per-object animation contract) is locked in.
+This guide describes **version 1.4.0.0**. Coming from an older version? Your events keep working: see [§23](#23-upgrading-from-13-or-earlier).
+
+**New here?** Open `examples/UI Director Example.c3p` in Construct 3 (with the addon installed). Each layout shows one feature with a handful of events: screens, popups and tooltips, a pause menu, animations, a window you can drag and notifications that stack up.
 
 ---
 
 ## Table of Contents
 
-1. [Scenarios Where This Addon Excels](#1-scenarios-where-this-addon-excels)
+1. [What It Is Good At](#1-what-it-is-good-at)
 2. [Core Concepts](#2-core-concepts)
 3. [Project Setup](#3-project-setup)
 4. [Plugin Properties](#4-plugin-properties)
 5. [Layer Roles](#5-layer-roles)
 6. [Layer States](#6-layer-states)
-7. [The Focus Stack](#7-the-focus-stack)
+7. [Screens and the Back History](#7-screens-and-the-back-history)
 8. [Group Layers & Nested Screens](#8-group-layers--nested-screens)
 9. [Animations](#9-animations)
 10. [Actions Reference](#10-actions-reference)
 11. [Conditions Reference](#11-conditions-reference)
 12. [Expressions Reference](#12-expressions-reference)
 13. [Triggers Reference](#13-triggers-reference)
-14. [System Use Cases](#14-system-use-cases)
+14. [Feature Recipes](#14-feature-recipes)
 15. [Game Use Cases](#15-game-use-cases)
 16. [C3 Debugger](#16-c3-debugger)
-17. [Timescale Control](#17-timescale-control)
+17. [Pausing and Slowing the Game](#17-pausing-and-slowing-the-game)
 18. [Scripting (C3 Script / JavaScript)](#18-scripting-c3-script--javascript)
 19. [UI Suite Integration](#19-ui-suite-integration)
 20. [Working Alongside Other Behaviors](#20-working-alongside-other-behaviors)
 21. [Anchored Objects](#21-anchored-objects)
 22. [Tips and Common Mistakes](#22-tips-and-common-mistakes)
+23. [Upgrading from 1.3 or Earlier](#23-upgrading-from-13-or-earlier)
 
 ---
 
-## 1. Scenarios Where This Addon Excels
+## 1. What It Is Good At
 
-**Linear menu navigation** - Main Menu → Settings → Audio. Each `Go back` returns one level and restores the previous screen exactly. No manual tracking needed.
+**Menus with a Back button** - Main Menu → Settings → Audio. Each `Go back` returns one level and restores the previous screen.
 
-**Persistent HUD alongside changing screens** - A HUD that stays visible regardless of what screen is open. Register it non-modal (`Setup layer (advanced)` with modal off) and `Set` it to `Visible` directly, bypassing the navigation history. It sits alongside screens without interfering with back-navigation.
+**A HUD next to changing screens** - Set a layer up as a `HUD` and it is always visible, blocks nothing and never appears in the back history.
 
-**Phase-based in-game UI** - Separate Start, Playing, and Results screens. `Go to screen` manages Z-order, animations, and state transitions automatically regardless of which phase transitions to which.
+**Questions and messages** - `Show popup` opens a layer in front of everything and stops clicks on what is behind it until it closes. Give it a number of seconds and it becomes a message that hides itself and blocks nothing.
 
-**Modal confirmation dialogs** - A popup appears above the current screen and blocks all background input. When the player responds and the popup closes, background interactivity is automatically restored. No manual `Set input enabled` events required.
+**Leaving a deep menu** - `Go to first screen`, or `Go to screen "Settings" (Go back to it)`, closes every screen in between in one action.
 
-**Deep sub-navigation with a Skip Back** - Settings → Audio → Advanced Audio. A single `Go to screen "Settings" (Return to)` instantly collapses the entire stack back to that point, regardless of how many intermediate screens exist.
+**Pause menus** - `Set game time scale to 0 while "Pause" is open` freezes the game when the menu opens and restores the speed when it closes.
 
-**Animation-safe logic** - Layers are never interactive while animating. The `On layer opened` trigger fires only when the animation is completely finished, so buttons are never accidentally enabled on a half-visible screen.
+**No clicks on half-open screens** - A layer ignores input while it animates. `On opened` triggers when the animation has finished.
 
-**Pause menus that auto-freeze and restore the game** - `Set timescale` stores a runtime timescale on a layer. When that layer opens, UIDirector applies it to the global `runtime.timeScale` automatically. When it closes, the previous value is restored. Opening a pause menu freezes the game; closing it resumes it, with no manual save/restore logic in the event sheet. See §17.
-
-**Per-object entrance animations that stay in sync** - When a layer opens, UIDirector waits for both its own layer tween *and* any per-object animation behaviors (like FlourishCue) before firing `On layer opened`. Staggered button entrances "just work" without you tracking each one.
+**Animated buttons** - UIDirector waits for per-object animations, such as FlourishCue, before `On opened` triggers.
 
 ---
 
 ## 2. Core Concepts
 
-### The problem UIDirector solves
+### Set up a layer, then use it
 
-Managing multiple UI screens in Construct 3 without a dedicated system means writing the same events repeatedly, for every screen and every transition:
+Call `Set up layer` once for each layer, at the start of the layout, and say what it is: a screen, a popup, a tooltip, a HUD or a notification. After that, `Go to screen`, `Go back`, `Show popup`, `Hide popup` and `Show notification` do the rest.
 
-- Toggle each layer's visibility and interactive state manually
-- Re-order layers so the correct one sits on top
-- Run open and close animations, and block input during them so the player cannot click through a half-visible screen
-- Record which screen was shown before so you can return to it
-- Restore every other layer's interactive state exactly as it was before a modal screen appeared
+`Go to screen` and `Show popup` also set a layer up by themselves the first time they use it, as a screen or a popup with the default animation. `Set up layer` is still the better habit: it hides the layer at the start, and it is the only way to make a tooltip or a HUD.
 
-The more screens a project has, the more this logic multiplies and diverges. Bugs appear when one navigation path misses a `Set interactive` call, or when a new screen is added and every other screen's event sheet needs updating to account for it.
+### Let UIDirector control the layer
 
-UIDirector replaces all of it with a declarative model. Register your layers once at layout start. After that, a single action like `Go to screen` or `Go back` handles visibility, interactivity, Z-order, animations, and state restoration - automatically and consistently.
+Once a layer is set up, UIDirector controls whether it is visible, whether it accepts input and where it sits in the layer order. Do not use the System actions *Set layer visible* and *Move layer* on it: the next screen change overrides them.
 
----
+To ignore clicks on one layer for a moment, use `Set visible` with *Disabled*. The System action *Set layer interactive* also works, until the next screen change.
 
-### The ownership model
+### The container layer
 
-Once a layer is tracked, **UIDirector owns it.** It controls `isVisible`, `isInteractive`, and Z-order on that layer for the rest of the layout's life. Do not set these properties directly on a tracked layer - UIDirector will override them on the next state change, making manual sets unreliable.
+UIDirector only looks inside one layer, named in the **UI Container Layer** property (`UI` by default). Your screens, popups and tooltips are its sub-layers. Everything outside it, such as the game world and the background, is left alone.
 
-The one exception is `Set input enabled`, a deliberate one-shot override. UIDirector reclaims control on the next state transition.
+- Leave the property blank to use the whole layout.
+- If the layout has no layer with that name, UIDirector uses the whole layout and writes a warning to the browser console.
 
-> **Rule:** Use UIDirector actions exclusively on tracked layers. Never use C3's built-in "Set layer visible" / "Set layer interactive" system actions on a layer UIDirector manages.
+### Changing layouts
 
----
+Layers are matched by name, so a layer set up on one layout also works on the next one that has a layer with the same name.
 
-### The container (sandbox)
-
-UIDirector operates exclusively inside a single **container group layer** - the name set in the **UI Container Layer** property. It never touches anything outside this group:
-
-- Gameplay layers, camera layers, and backgrounds are completely unaffected.
-- You can have as many other groups and layers in your layout as you need; UIDirector ignores them.
-- The container is a purely organisational boundary at runtime - it has no visual effect of its own.
-
-> **Tip:** Leave **UI Container Layer** blank to search the whole layout instead of a single container group.
-
-**Combining the container with C3's Global Layers**
-
-The container workflow becomes significantly more powerful when paired with Construct 3's built-in **Global Layers** feature. In C3, marking a layer as Global makes that layer - and all its sublayers - persist across layout changes. The layer object is never destroyed or recreated when the game switches layouts.
-
-This pairs directly with UIDirector's **Persist Across Layouts** property:
-
-- **C3 Global Layers** keeps the actual layer objects alive and in their current visual state during a layout transition. The player sees no flash, no disappearance, no reset.
-- **Persist Across Layouts** keeps UIDirector's internal state - the registered layers, the focus stack, popups, and each layer's current state - intact across the same transition.
-
-Together, they give you a UI that is seamless across level changes. The HUD stays on screen. The navigation history is unchanged. The current active screen remains active.
-
-**Recommended container setup:**
-
-1. Name the container with a `!` prefix - for example `!UI`. The `!` sorts it to the top of the layer panel, making it immediately identifiable.
-2. In C3's layer panel, open the container's properties and enable **Global**.
-3. Enable **Persist Across Layouts** in UIDirector's plugin properties.
-4. Register your layers once - in the global event sheet or in the first layout's `On start of layout` behind a "first run" boolean.
-
-With this setup, layout changes become transparent to the player. The game world changes; the UI does not.
-
----
-
-### Key concepts at a glance
-
-| Concept | What it means |
+| Persist Across Layouts | What happens when the layout changes |
 |---|---|
-| **Tracking** | Call `Setup layer` once per layer at layout start. UIDirector then owns that layer. |
-| **Role** | Every tracked layer is a `Screen` (navigable, on the focus stack), `Popup` (overlay above screens), or `Tooltip` (single transient hint, off the stacks). See §5. |
-| **State** | Every tracked layer is always in one of four states: `hidden`, `visible`, `disabled`, or `focused`. See §6. |
-| **Focus stack** | A navigation history. Going to a screen with Push pushes a frame; `Go back` pops it and restores the previous state exactly. See §7. |
-| **Dim layer** | An optional scrim layer UIDirector shows automatically behind any modal screen or popup. See §9. |
+| **Off** (default) | Open screens, popups and tooltips close with the layout, and a paused game goes back to its normal speed. The next layout starts fresh. |
+| **On** | Open screens, popups and the back history are kept, for every layer that also exists on the next layout. |
+
+For a UI that stays on screen through level changes, turn **Persist Across Layouts** on and mark the container layer as **Global** in Construct 3, so that each layout has the same layers.
+
+### Key words
+
+| Word | What it means |
+|---|---|
+| **Screen** | A layer you go to and come back from. One screen is in front: the current screen. See §7. |
+| **Popup** | A layer shown in front of the screens. It is not part of the back history. |
+| **Tooltip** | A small hint in front of everything. Only one shows at a time. |
+| **HUD** | A layer that is always visible. |
+| **Notification** | A short message that leaves by itself. Several stack up. See §14. |
+| **Tag** | A word you give to layers in `Set up layer`, to set the animation of all of them at once. See §9. |
+| **Back history** | The screens that are open, in the order they were opened. `Go back` closes the last one. |
+| **Dim layer** | A dark layer UIDirector places behind the open popup or screen. See §9. |
 
 ---
 
@@ -129,163 +105,128 @@ With this setup, layout changes become transparent to the player. The game world
 
 ### Step 1 - Install the addon
 
-Install `salmanshh_uidirector.c3addon` via the Construct 3 addon manager (Menu → View → Addon Manager → Install new addon).
+Install the `.c3addon` file with the Addon Manager (Menu → View → Addon Manager → Install new addon).
 
-### Step 2 - Create your layer structure
+### Step 2 - Create the layers
 
-In the C3 layer editor, create a **group layer** and put all your UI sublayers inside it. Name it with a `!` prefix (e.g. `!UI`) so it sorts to the top of the layer panel:
+Add a layer named `UI` and put your UI layers inside it as sub-layers:
 
 ```
-[!UI]                ← group layer - this is your container (Global, sorts to top)
-    [Tooltip]        ← will be registered as a Tooltip
-    [Confirm Dialog] ← will be registered as a Popup
-    [Pause Menu]     ← will be registered as a Screen
-    [Inventory]      ← will be registered as a Screen
-    [HUD]            ← will be registered as a Screen (non-modal)
-    [Main Menu]      ← will be registered as a Screen
-[Background]         ← untracked game layer, UIDirector ignores this
-[Game World]         ← untracked, UIDirector ignores this
+[UI]                 ← the container layer
+    [Hint]           ← a tooltip
+    [Confirm]        ← a popup
+    [Dim]            ← optional: a black rectangle over the whole layout
+    [Pause Menu]     ← a screen
+    [Main Menu]      ← a screen
+    [HUD]            ← a HUD
+[Game]               ← UIDirector ignores this
 ```
 
-The order of sublayers inside the container does not matter - UIDirector reorders them automatically at runtime.
+The order inside the container does not matter. UIDirector brings what you open to the front.
 
 ### Step 3 - Add the UIDirector object
 
-Add a **UIDirector** object to your project (it is a single-global plugin - one instance serves the whole game). Configure its properties (see §4).
+Add one **UIDirector** object to the project. It works on every layout. If you made a `Dim` layer, type `Dim` in its **Dim Layer** property.
 
-### Step 4 - Register layers at layout start
+### Step 4 - Set up the layers and open the first screen
 
 ```
-Event: On start of layout
-  Action: UIDirector → Setup layer "Main Menu" as Screen
-  Action: UIDirector → Setup layer "HUD" as Screen
-  Action: UIDirector → Setup layer "Pause Menu" as Screen
-  Action: UIDirector → Setup layer "Inventory" as Screen
-  Action: UIDirector → Setup layer "Confirm Dialog" as Popup
-  Action: UIDirector → Setup layer "Tooltip" as Tooltip
-  Action: UIDirector → Go to screen "Main Menu" (Push)
+Event: System → On start of layout
+  Action: UIDirector → Set up layer "HUD" as HUD (always visible)
+  Action: UIDirector → Set up layer "Main Menu" as Screen
+  Action: UIDirector → Set up layer "Pause Menu" as Screen
+  Action: UIDirector → Set up layer "Confirm" as Popup
+  Action: UIDirector → Set up layer "Hint" as Tooltip
+  Action: UIDirector → Go to screen "Main Menu" (Open on top)
 ```
 
-That's it. UIDirector hides every other layer and shows `Main Menu`.
-
-> **`Setup layer` defaults:** Screens and Popups are modal (block other screens) by default; Tooltips are not. Need different defaults, such as a non-modal screen or a collision-synced layer? Use **Setup layer (advanced)** instead (see §10).
+The examples in this guide leave out `(animation: Default, tags: "")` at the end of `Set up layer`, and only show the animation or the tags when they matter.
 
 ---
 
 ## 4. Plugin Properties
 
-Configure these in the Properties Bar when the UIDirector object is selected. They are grouped into **Transitions**, **Modal / Dim**, and **Behavior**.
-
-| Property | Type | Default | Description |
-|---|---|---|---|
-| **UI Container Layer** | Text | `"UI"` | The name of the group layer that holds all your UI sublayers (case-sensitive). Leave blank to search the whole layout. |
-| **Default Animation** | Combo | `fade` | Animation used when no per-layer override is set. Options: `fade`, `slideLeft`, `slideRight`, `slideUp`, `slideDown`, `none`, `scaleDown`, `scaleUp`. |
-| **Default Duration (ms)** | Integer | `200` | How long transitions take in milliseconds. |
-| **Default Easing** | Combo | `easeOut` | Easing curve. Options: `linear`, `easeIn`, `easeOut`, `easeInOut`, `quadraticOut`, `quarticOut`, `exponentialOut`, `circularOut`, `backOut`, `elasticOut`, `bounceOut`. |
-| **Anchored Objects** | Combo | `Move with layer` | How slide and scale transitions treat objects carrying the **Anchor** behavior. `Move with layer` slides and scales them along with everything else, then settles them back on their anchored position. `Stay in place` keeps them where Anchor puts them and animates only the objects attached to them, so an anchored bar acts as a fixed frame around moving contents. See §21. |
-| **Dim Layer** | Text | `""` | Optional. The name of a layer inside the container to use as a dim/scrim overlay. UIDirector automatically shows it whenever a modal screen or popup is active, and hides it otherwise. Leave blank to disable. See §9. |
-| **Dim Opacity** | Percent | `0.5` | The opacity of the dim layer when active (0 = invisible, 1 = fully opaque). |
-| **Persist Across Layouts** | Checkbox | Off | When enabled, the focus stack, registered layers, popups, and all layer states survive a C3 layout change. Works best with the container layer also marked **Global** in C3. |
-| **Debug Mode** | Checkbox | Off | Logs all state changes and animations to the browser console (F12). Useful during development. |
-
-> Combo properties arrive at runtime as 0-based indices; UIDirector maps them to string keys internally.
+| Property | Default | Description |
+|---|---|---|
+| **UI Container Layer** | `UI` | The layer that holds your screens, popups and tooltips as sub-layers. Leave blank to use the whole layout. |
+| **Animation** | | |
+| **Default Animation** | Fade | The animation layers open and close with, unless `Set up layer` or `Set animation` picks another. |
+| **Default Duration (ms)** | `200` | How long the animation takes. 1000 is one second. |
+| **Default Easing** | Ease Out | How the animation speeds up and slows down. |
+| **Anchored Objects** | Stay in place | What slide and scale animations do with objects that have the Anchor behavior. See §21. |
+| **Dimming** | | |
+| **Dim Layer** | blank | A layer to show behind the open popup or screen, usually filled with black. Leave blank for none. See §9. |
+| **Dim Opacity** | 50% | The opacity of the dim layer while it is shown. |
+| **Other** | | |
+| **Persist Across Layouts** | Off | Keep screens and popups open when the layout changes. See §2. |
+| **Debug Mode** | Off | Write what UIDirector does to the browser console (F12). |
 
 ---
 
 ## 5. Layer Roles
 
-Every tracked layer has exactly one role, set at registration and never changed.
+Pick the role in `Set up layer`.
 
-### Screen (role `normal`)
-A navigable screen. Participates in the navigation history (focus stack). When active, it is moved to the top of the normal-layer Z-order. If **modal** is on (the default for screens), all other screens are made non-interactive while this one is active and restored exactly when it closes.
+| Role | Starts | Behaves like this | Use it for |
+|---|---|---|---|
+| **Screen** | Hidden | Opens with `Go to screen`, closes with `Go back`. While it is in front, the other screens and HUDs ignore clicks. | Main menu, settings, inventory, pause menu, game over |
+| **Popup** | Hidden | Opens with `Show popup` in front of everything, closes with `Hide popup`. What is behind it ignores clicks. Several can be open at once. | Questions, rewards, messages |
+| **Tooltip** | Hidden | Opens and closes with the same two actions. Never takes clicks. Showing one hides the other. | Hover hints, control reminders |
+| **HUD (always visible)** | Visible | Never opens or closes by itself and blocks nothing. | Health, score, on-screen buttons |
+| **Notification** | Empty | Holds the look of one message. `Show notification` copies it for each message. Blocks nothing. | Pickups, achievements, "Game saved" |
 
-Use for: main menu, settings, inventory, pause menu, game over screen, character select, HUD (non-modal).
-
-### Popup (role `popup`)
-An overlay that appears above all screens. Does **not** affect the focus stack - the player can still press Back and navigate normally while a popup is open. Multiple popups can be open simultaneously (they stack).
-
-Use for: confirmation dialogs, error messages, achievement notifications, toasts.
-
-### Tooltip (role `tooltip`)
-A display-only overlay always pinned to the very top of the Z-order. Only one tooltip can be active at a time - showing a new one auto-hides the previous one.
-
-Use for: hover hints, control reminders, item descriptions.
-
----
-
-### These three roles cover every UI pattern
-
-There is no separate role for HUDs, drawers, loading screens, or overlays. They all map onto the three roles above:
-
-| UI concept | Role to use | How |
-|---|---|---|
-| HUD (always visible, never navigated to) | Screen, non-modal | `Setup layer (advanced)` with modal off, then `Set "HUD" to Visible`. It stays visible regardless of focus. |
-| Loading screen | Screen | Use `Go to screen … (Replace)` after loading so it drops out of navigation history. |
-| Full-screen overlay / cutscene | Screen, modal | `Go to screen … (Push)`. It blocks all other screens. `Go back` closes it and restores the previous state. |
-| Modal confirmation dialog | Popup | `Popup → Show` / `Popup → Hide`. It sits above screens and does not affect back-navigation. |
-| Toast / notification banner | Popup | `Popup → Show timed` for auto-dismiss. |
-| Hover hint | Tooltip | Only one active at a time; swapping is automatic. |
+| You want | Do this |
+|---|---|
+| Messages that go away by themselves and stack up | `Show notification "Notices" with text "Coins found!" for 3 seconds` |
+| One banner that goes away by itself | `Show popup "Saved" for 2 seconds`. It blocks nothing and does not dim. |
+| A loading screen the player cannot go back to | `Go to screen "Main Menu" (Replace current screen)` when loading is done |
+| A screen that leaves the screens behind it clickable | `Set "Map" block input behind: False` |
+| To hide the HUD in a cutscene | `Set "HUD" Hidden`, later `Set "HUD" Visible` |
 
 ---
 
 ## 6. Layer States
 
-Every tracked layer is always in one of these states:
-
-| State | Visible | Interactive | When used |
+| State | Visible | Takes clicks | When |
 |---|---|---|---|
-| `hidden` | No | No | Default for all layers on registration. The layer doesn't render and ignores input. |
-| `visible` | Yes | Yes | The layer is shown and the player can interact with it. |
-| `disabled` | Yes | No | The layer renders (you can see it) but input is blocked. Good for greyed-out overlays. |
-| `focused` | Yes | Yes | Set automatically when a screen is at the top of the focus stack. |
+| `hidden` | No | No | Closed |
+| `visible` | Yes | Yes | A HUD, a popup or a tooltip that is shown (tooltips never take clicks) |
+| `disabled` | Yes | No | After `Set visible` with *Disabled* |
+| `focused` | Yes | Yes | The current screen |
 
-Check the state of any layer at any time with `LayerState("layerName")`, or with the **Layer is in state** condition.
+Read the state with `UIDirector.LayerState("name")`, or test it with the **Is in state** condition, where `focused` is called *Current screen*.
 
 ---
 
-## 7. The Focus Stack
+## 7. Screens and the Back History
 
-The focus stack is UIDirector's navigation history. It works like a browser's Back button.
+UIDirector remembers the screens that are open, like a web browser remembers pages.
 
-### How it works
+```
+Main Menu   ← opened first
+Settings
+Audio       ← the current screen
+```
 
-When you call **Go to screen … (Push)**:
-1. A snapshot of every tracked screen's interactive state is saved.
-2. The target layer is moved to the top of the Z-order.
-3. If the layer is modal, all other screens are made non-interactive.
-4. The layer is put in the `focused` state.
-5. A stack frame `{ layerName, savedIndex, interactiveSnapshot }` is pushed.
-6. If the layer has a managed runtime timescale configured (via `Set timescale`), it is applied to `runtime.timeScale` now.
+`Go back` closes Audio, then Settings, one at a time. `Go to first screen` goes straight to Main Menu.
 
-When you call **Go back**:
-1. The top frame is popped.
-2. The layer at that frame is hidden (with a closing animation).
-3. The saved interactive snapshot is restored on all other screens.
-4. The layer below in the stack is re-focused.
-5. If the closing layer had applied a managed runtime timescale, `runtime.timeScale` is restored to what it was before that layer opened.
-
-### Navigation modes (one action)
-
-The single **Go to screen** action covers three navigation modes via its combo parameter:
-
-| Mode | What it does |
+| Go to screen mode | What it does |
 |---|---|
-| **Push (remember current)** | Standard navigation. Remembers the current screen so `Go back` returns to it. |
-| **Replace (don't remember)** | Swaps the current screen without adding it to history. The player cannot go back to it. |
-| **Return to (unwind to this screen)** | Pops the stack back to the named screen, closing everything above it in one step. |
+| **Open on top** | Opens the screen in front. `Go back` returns to the screen you came from. |
+| **Replace current screen** | Closes the current screen first, so the player cannot go back to it. |
+| **Go back to it** | The screen is already open further back: closes every screen opened after it. |
 
-### Multi-level navigation example
+Going to the screen that is already in front does nothing.
+
+### Back buttons and the first screen
+
+`Go back` also closes the first screen when it is the only one left. That is what a pause menu needs. For a menu that must stay open, check that there is a screen to go back to:
 
 ```
-Stack (bottom to top):
-  [ Main Menu ] ← pushed first
-  [ Settings  ] ← pushed second
-  [ Controls  ] ← currently focused (top)
+Event: Keyboard → On Escape pressed
+  Condition: System → UIDirector.ScreenCount > 1
+    Action: UIDirector → Go back
 ```
-
-Each `Go back` pops one level: Controls → Settings → Main Menu.
-`Go to screen "Settings" (Return to)` from Controls collapses straight to Settings.
-`Go to first screen` collapses straight to Main Menu (the root) no matter how deep you are.
 
 ---
 
@@ -295,40 +236,40 @@ UIDirector supports three layer configurations for organising your UI.
 
 ### The baseline - flat layers
 
-Every tracked layer sits directly inside the container as a single flat layer with no sublayers. All UIDirector features work fully in this configuration.
+Every screen, popup and tooltip sits directly inside the container as a single flat layer with no sublayers. All UIDirector features work fully in this configuration.
 
 ```
 [UI]
-    [Tooltip]          ← tracked: Tooltip
-    [Confirm Dialog]   ← tracked: Popup
-    [Pause Menu]       ← tracked: Screen
-    [Settings]         ← tracked: Screen
-    [HUD]              ← tracked: Screen (non-modal)
-    [Main Menu]        ← tracked: Screen
+    [Tooltip]          ← Tooltip
+    [Confirm Dialog]   ← Popup
+    [Pause Menu]       ← Screen
+    [Settings]         ← Screen
+    [HUD]              ← HUD
+    [Main Menu]        ← Screen
 ```
 
 > **Recommendation:** Start with flat layers. Only introduce group layers when you have a specific need they solve.
 
-### Pattern 1 - Tracked group layer as one screen
+### Pattern 1 - A group layer as one screen
 
-A tracked layer is itself a C3 group layer. Its sublayers are internal visual structure only - UIDirector treats the entire group as a single screen.
+The layer you set up has sub-layers of its own. Its sublayers are internal visual structure only - UIDirector treats the entire group as a single screen.
 
 ```
 [UI]
-    [Options]               ← tracked as one screen (group layer)
+    [Options]               ← one Screen (group layer)
         [Options - BG]      ← sublayer: background art
         [Options - Objects] ← sublayer: buttons, sliders
         [Options - Text]    ← sublayer: labels, headings
-    [Main Menu]             ← tracked: flat screen
+    [Main Menu]             ← a flat Screen
 ```
 
-Register the group layer only - the sublayers are never tracked individually:
+Set up the group layer only, never its sub-layers:
 
 ```
 Event: On start of layout
-  Action: UIDirector → Setup layer "Options" as Screen
-  Action: UIDirector → Setup layer "Main Menu" as Screen
-  Action: UIDirector → Go to screen "Main Menu" (Push)
+  Action: UIDirector → Set up layer "Options" as Screen
+  Action: UIDirector → Set up layer "Main Menu" as Screen
+  Action: UIDirector → Go to screen "Main Menu" (Open on top)
 ```
 
 **How UIDirector handles each feature on a group layer:**
@@ -343,40 +284,40 @@ Event: On start of layout
 
 **When to use Pattern 1:** your screen has distinct visual layers that always show and hide together (background, content, text overlay), or you want objects on different sublayers to use different Z-sorting within one screen.
 
-### Pattern 2 - Individually tracked layers inside an organising group
+### Pattern 2 - Screens inside a folder layer
 
-An untracked group layer acts purely as a folder. The layers inside it are each tracked individually as independent screens.
+A group layer that is not set up acts as a folder. The layers inside it are separate screens.
 
 ```
 [UI]
-    [Debug]                  ← tracked: Screen (non-modal, flat)
-    [In Game]                ← NOT tracked (organising group only)
-        [Start Screen]       ← tracked: Screen
-        [Playing HUD]        ← tracked: Screen
-        [Finish Screen]      ← tracked: Screen
-    [Touch Controls]         ← tracked: Screen (non-modal, flat)
+    [Debug]                  ← HUD
+    [In Game]                ← not set up (only a folder)
+        [Start Screen]       ← Screen
+        [Playing HUD]        ← Screen
+        [Finish Screen]      ← Screen
+    [Touch Controls]         ← HUD
 ```
 
-Register the individual layers - UIDirector finds them by searching recursively through the container:
+Set up the layers inside it. UIDirector finds them at any depth in the container:
 
 ```
 Event: On start of layout
-  Action: UIDirector → Setup layer "Start Screen" as Screen
-  Action: UIDirector → Setup layer "Playing HUD" as Screen
-  Action: UIDirector → Setup layer "Finish Screen" as Screen
-  Action: UIDirector → Go to screen "Start Screen" (Push)
+  Action: UIDirector → Set up layer "Start Screen" as Screen
+  Action: UIDirector → Set up layer "Playing HUD" as Screen
+  Action: UIDirector → Set up layer "Finish Screen" as Screen
+  Action: UIDirector → Go to screen "Start Screen" (Open on top)
 ```
 
-**How Z-order works:** a sublayer cannot be moved independently of its parent group. When UIDirector needs to bring `Start Screen` to the front, it moves the parent group `In Game` to the top of the container. All siblings inside `In Game` come along. UIDirector only manages the Z-order of container-direct-children.
+**How Z-order works:** a sublayer cannot be moved independently of its parent group. When UIDirector brings `Start Screen` to the front, it moves the parent group `In Game` to the front of the container. All siblings inside `In Game` come along. UIDirector only manages the Z-order of container-direct-children.
 
 ### Pattern 3 - Hybrid
 
-Some tracked screens are themselves group layers (Pattern 1), living inside untracked organising groups (Pattern 2). UIDirector handles this correctly. Reach for it deliberately - the added depth increases maintenance load.
+A screen can be a group layer (Pattern 1) inside a folder layer (Pattern 2). This works, but every level makes the layers harder to follow.
 
 ### General rules
 
 - **Keep names unique across the entire container tree.** UIDirector searches recursively by name; duplicate names at different depths return only the first match.
-- **Never track a layer and also track one of its sublayers.** Only track the outermost group.
+- **Never set up a layer and also one of its sub-layers.** Only set up the outermost one.
 - **Flat layers are always the safest choice.** Use group layers only when they add real organisational value.
 
 ---
@@ -385,31 +326,57 @@ Some tracked screens are themselves group layers (Pattern 1), living inside untr
 
 ### Default animations
 
-Set the **Default Animation**, **Default Duration**, and **Default Easing** in the plugin properties. These apply to all layers unless overridden.
+Set the **Default Animation**, **Default Duration** and **Default Easing** in the plugin properties. Every layer uses them unless you pick another animation.
 
 ### Per-layer animation override
 
-Use **Set animation** to give a specific layer its own animation style:
+Pick an animation in **Set up layer**, or use **Set animation** to choose the duration and easing too:
 
 ```
 Event: On start of layout
-  Action: UIDirector → Set "Settings" animation slideLeft, 400 ms, easeInOut, mirror on back false
+  Action: UIDirector → Set "Settings" animation to Slide Left (400 ms, Ease In Out, reverse on back: False)
 ```
 
 This overrides the plugin defaults only for the `Settings` layer.
+
+### One animation for several layers: tags
+
+Give layers the same tag in **Set up layer**, then set their animation together with **Set animation by tag**:
+
+```text
+Event: System → On start of layout
+  Action: UIDirector → Set up layer "Settings" as Screen (animation: Default, tags: "submenu")
+  Action: UIDirector → Set up layer "Audio" as Screen (animation: Default, tags: "submenu")
+  Action: UIDirector → Set up layer "Quit" as Popup (animation: Default, tags: "question")
+  Action: UIDirector → Set animation of layers tagged "submenu" to Slide Left (300 ms, Ease Out, reverse on back: True)
+  Action: UIDirector → Set animation of layers tagged "question" to Scale Up (250 ms, Back Out, reverse on back: False)
+```
+
+- The order does not matter, and layers you set up later with the tag use the animation too.
+- A layer can have several tags, separated by spaces. Upper and lower case do not matter.
+- Several tags in **Set animation by tag** mean the layer needs all of them. Leave the tags blank (`""`) for every layer.
+- It works for screens, popups and notifications.
+
+UIDirector picks the animation in this order:
+
+1. The layer's own: the one chosen in **Set up layer**, or by **Set animation**.
+2. The last **Set animation by tag** that fits the layer.
+3. The plugin properties.
+
+A layer that only has an animation chosen in **Set up layer** still takes the duration, easing and reverse on back from its tag.
 
 ### Animation types
 
 | Type | Open | Close |
 |---|---|---|
-| `fade` | Opacity 0 → 1 | Opacity 1 → 0 |
-| `slideLeft` | Slides in from the left | Slides out to the left |
-| `slideRight` | Slides in from the right | Slides out to the right |
-| `slideUp` | Slides up into view | Slides up and out |
-| `slideDown` | Slides down into view | Slides down and out |
-| `scaleDown` | Starts large (2×) and scales to 1× | Scales down toward 0.2× |
-| `scaleUp` | Starts small (0.2×) and scales to 1× | Scales up toward 2× |
-| `none` | Instant | Instant |
+| Fade | Opacity 0 → 1 | Opacity 1 → 0 |
+| Slide Left | Slides in from the left | Slides out to the left |
+| Slide Right | Slides in from the right | Slides out to the right |
+| Slide Up | Slides up into view | Slides up and out |
+| Slide Down | Slides down into view | Slides down and out |
+| Scale Down | Starts large (2×) and scales to 1× | Scales down toward 0.2× |
+| Scale Up | Starts small (0.2×) and scales to 1× | Scales up toward 2× |
+| None (instant) | Instant | Instant |
 
 Slide animations use an off-screen buffer so layers begin and end fully outside view, including on wide layouts.
 
@@ -417,118 +384,116 @@ For scale animations, opacity is animated separately with a fixed short curve fo
 
 ### Driving custom effects with animation progress
 
-While a layer is animating, `LayerAnimProgress("layerName")` returns `0` (start) to `1` (complete), and `LayerAnimDirection("layerName")` returns `"opening"` / `"closing"` / `""`. Use these to sync custom effects:
+While a layer is animating, `LayerAnimProgress("layerName")` goes from `0` to `1`. Use it to sync your own effects. **On opening** and **On closing** tell you which way it is going.
 
 ```
 Event: Every tick
-  Condition: UIDirector → Layer "Pause Menu" is animating
+  Condition: UIDirector → "Pause Menu" is Animating
     Action: Set overlay opacity → UIDirector.LayerAnimProgress("Pause Menu") × 100
 ```
 
-### Direction-aware close animation (mirror)
+### Reverse on back
 
-By default a layer uses the same animation direction for opening and closing, so a slide-in-from-left exits back to the left. Set **mirror on back** to `true` in **Set animation** to reverse the exit direction: a screen that slides in from the left then slides out to the right when the player goes back.
+By default a layer uses the same animation direction for opening and closing, so a slide-in-from-left exits back to the left. Turn on **Reverse on back** in **Set animation** to reverse the exit direction: a screen that slides in from the left then slides out to the right when the player goes back.
 
 ```
-Event: On start of layout (after tracking)
-  Action: UIDirector → Set "Settings" animation slideLeft, 350 ms, easeOut, mirror on back true
+Event: On start of layout (after Set up layer)
+  Action: UIDirector → Set "Settings" animation to Slide Left (350 ms, Ease Out, reverse on back: True)
   // Opens: slides in from left.  Closes (on Go back): slides out to right.
 ```
 
-Mirror only applies when **Go back** is used. Navigating forward always uses the standard opening animation. Fade and none are unaffected. Scale mirrors too: `scaleDown`↔`scaleUp`.
+It only applies when **Go back** is used. Navigating forward always uses the standard opening animation. Fade and none are unaffected. Scale reverses too: Scale Down becomes Scale Up and the other way round.
 
-### Dim layer (scrim overlay)
+### Dim layer
 
-Set the **Dim Layer** property to the name of a layer inside the container. UIDirector automatically shows it at the configured **Dim Opacity** whenever a modal screen is focused **or** any popup is open, and hides it otherwise.
+A dim layer darkens what is behind the open popup or screen.
 
-**Recommended setup:**
-1. Create a layer inside your container (e.g. `!UI > Dim`). Add a black full-layout rectangle.
-2. Set **Dim Layer** in UIDirector properties to `"Dim"`.
-3. Set **Dim Opacity** (e.g. `0.5`).
-4. Place the Dim layer above screens but below popups so it covers screens, not popups.
-5. UIDirector manages visibility and opacity on this layer - **do not track it.**
+1. Add a layer named `Dim` inside the container and cover the layout with a black rectangle.
+2. Type `Dim` in the **Dim Layer** property and pick a **Dim Opacity**.
 
-### Finishing animations early
+UIDirector shows the layer directly behind the popup in front, or behind the current screen when no popup is open, and hides it when nothing needs it. Where the layer sits in the editor does not matter. Do not set it up with `Set up layer`.
+
+Messages (`Show popup` with a number of seconds), tooltips and HUDs do not dim, and neither does a screen with **block input behind** turned off.
+
+### Skipping animations
 
 ```
-Action: UIDirector → Finish animation on "Settings"   // snap one layer to its end state
-Action: UIDirector → Finish animation on ""            // blank name = snap ALL animating layers
+Action: UIDirector → Skip animation of "Settings"   // snap one layer to its end state
+Action: UIDirector → Skip animation of ""            // blank name = snap ALL animating layers
 ```
 
-`Finish animation` also completes any per-object transition behaviors on the layer (see §19).
+`Skip animation` also finishes any per-object transition behaviors on the layer (see §19).
 
 ---
 
 ## 10. Actions Reference
 
-Actions are grouped into five categories: **Setup**, **Navigation**, **Layers**, **Popups & Tooltips**, and **Transitions & Events**.
-
 ### Setup
 
-| Action (listName) | Event-sheet text | Description |
+| Action | Event sheet text | Description |
 |---|---|---|
-| **Setup layer** | `Setup {layer} as {role}` | Register a layer as a `Screen`, `Popup`, or `Tooltip` with sensible defaults (Screen/Popup modal, Tooltip not). |
-| **Setup layer (advanced)** | `Setup {layer} as {role}, modal {modal}, sync collisions {sync}` | Full-control registration: choose role, modal blocking, and collision syncing explicitly. |
-| **Setup layer with transition** | `Setup {layer} as {role} with {type}, {ms} ms, {easing}, mirror on back {mirror}` | Register a layer and give it its own animation in one step. Any of animation, duration, or easing can be left as **Use plugin default** so that field follows the Transitions properties. |
-| **Untrack** | `Untrack {layer}` | Stop managing a layer. Leave the name **blank** to untrack everything and clear all stacks. |
+| **Set up layer** | `Set up layer {layer} as {role} (animation: {animation}, tags: {tags})` | Say what a layer is: Screen, Popup, Tooltip, HUD or Notification. *Default* uses the animation set for its tags, or the one from the plugin properties. |
+| **Stop managing layer** | `Stop managing layer {layer}` | Give a layer back to your own events. Leave blank for all layers. |
 
-### Navigation
+### Screens
 
-| Action (listName) | Event-sheet text | Description |
+| Action | Event sheet text | Description |
 |---|---|---|
-| **Go to screen** | `Go to screen {layer} ({mode})` | Navigate to a screen. Mode: `Push` (remember current), `Replace` (don't remember), `Return to` (unwind to this screen). |
-| **Go to screen with data** | `Go to screen {layer}, set {key} = {value}` | Store a key/value on the screen, then Push to it. Read back with `LayerData()`. |
-| **Go back** | `Go back to the previous screen` | Pop the focus stack with animation. No-op if empty. Drives a Back button. |
-| **Go to first screen** | `Reset to the first screen` | Clear the stack and return to the root (first) screen, no matter how deep. |
+| **Go to screen** | `Go to screen {layer} ({mode})` | Open a screen. Modes: *Open on top*, *Replace current screen*, *Go back to it*. See §7. |
+| **Go back** | `Go back` | Close the current screen and return to the one before it. |
+| **Go to first screen** | `Go to first screen` | Close every screen except the first one that was opened. |
 
 ### Layers
 
-| Action (listName) | Event-sheet text | Description |
+| Action | Event sheet text | Description |
 |---|---|---|
-| **Set layer state** | `Set {layer} to {state}` | Direct state change with the layer's animation. State: `Visible`, `Hidden`, `Disabled`. |
-| **Set input enabled** | `Set {layer} input enabled: {enabled}` | Toggle `isInteractive` without changing visuals (a one-shot override). |
-| **Set animation** | `Set {layer} animation {type}, {ms} ms, {easing}, mirror on back {mirror}` | Per-layer animation override. |
-| **Set modal** | `Set {layer} blocks other screens: {modal}` | Whether this screen blocks input on all other screens while active. |
-| **Set timescale** | `Set {layer} timescale: objects {obj}, game-while-open {game}` | Per-object timescale now (`-1` = skip) and a global runtime timescale auto-applied on open / restored on close (`-1` = off). Pass `1` / `1` to clear. See §17. |
-| **Set data** | `Set {layer} data {key} = {value}` | Store an arbitrary string on a layer, read with `LayerData()`. |
-| **Sync collisions** | `Set {layer} collision sync: {enabled}` | Toggle automatic collision syncing. When on, instances that had collisions enabled are disabled while the layer is hidden/disabled and restored on show. |
+| **Set visible** | `Set {layer} {Visible/Hidden/Disabled}` | Show, hide or disable a layer that is always there, like a HUD. For screens and popups use `Go to screen` and `Show popup`. |
+| **Set animation** | `Set {layer} animation to {animation} ({ms} ms, {easing}, reverse on back: {reverse})` | The animation a layer opens and closes with. |
+| **Set animation by tag** | `Set animation of layers tagged {tags} to {animation} ({ms} ms, {easing}, reverse on back: {reverse})` | The animation of every layer with the tag, now and later. See §9. |
+| **Set game time scale while open** | `Set game time scale to {scale} while {layer} is open` | Pause (`0`) or slow the game while a screen or popup is open. `-1` turns it off. See §17. |
+| **Set layer data** | `Set {layer} data {key} to {value}` | Store a value on a layer. Read it with `LayerData`. |
+| **Set block input behind** | `Set {layer} block input behind: {on}` | Whether an open screen stops the other screens from being clicked. On by default. |
+| **Set collisions off when hidden** | `Set {layer} collisions off when hidden: {on}` | Whether objects on the layer stop colliding while it is hidden, disabled or behind a screen that blocks input. |
 
-### Popups & Tooltips
+### Popups, tooltips & notifications
 
-| Action (listName) | Event-sheet text | Description |
+| Action | Event sheet text | Description |
 |---|---|---|
-| **Popup** | `{mode} popup {layer} (for {ms} ms)` | One action, four modes: `Show`, `Hide`, `Show timed` (auto-dismiss after `ms`), `Hide all`. Duration is used only by `Show timed`. |
-| **Tooltip** | `{mode} tooltip {layer}` | One action, three modes: `Show`, `Hide`, `Hide active` (hide whichever tooltip is up; layer name ignored). |
+| **Show popup or tooltip** | `Show popup {layer} for {seconds} seconds (0 = until hidden)` | `0` keeps it open and blocks clicks behind it. More than 0 hides it again after that time and blocks nothing. |
+| **Show notification** | `Show notification {layer} with text {text} for {seconds} seconds` | Show a message that leaves by itself. `0` keeps it until it is hidden. See §14. |
+| **Hide popup or tooltip** | `Hide popup {layer}` | Also hides the notifications of a layer. Leave blank to hide every popup, tooltip and notification. |
 
-### Transitions & Events
+### Opening & closing
 
-| Action (listName) | Event-sheet text | Description |
+| Action | Event sheet text | Description |
 |---|---|---|
-| **Finish animation** | `Finish animation on {layer}` | Instantly complete a layer's running transition (and any per-object animations). Blank name = finish **all** running animations. |
+| **Skip animation** | `Skip animation of {layer}` | Jump to the end of a layer's animation. Leave blank for all layers. |
 
 ---
 
 ## 11. Conditions Reference
 
-These are **state-check** conditions (invertible, polled). Triggers are listed separately in §13.
+Triggers are in §13.
 
-| Condition | Parameters | Description |
+| Condition | Event sheet text | True when |
 |---|---|---|
-| **Can go back** | none | True when there is a previous screen to return to. Use to show/hide a Back button. |
-| **No screens are open** | none | True when the focus stack is empty. |
-| **Screen is the active screen** | layer | True when that screen is on top of the stack. |
-| **Screen is in navigation history** | layer | True when that screen appears anywhere in the stack. |
-| **Layer is in state** | layer, state | True when the layer's state matches (`Visible`/`Hidden`/`Disabled`/`Focused`). |
-| **Layer is visible** | layer | True when the layer **and all its parents** are visible. |
-| **Layer is ready** | layer | True when the layer is visible/focused **and** not mid-animation. Gate button clicks on this. |
-| **Layer accepts input** | layer | True when the layer's `isInteractive` is on. |
-| **Layer is animating** | layer | True during a show/hide animation. |
-| **Layer blocks other screens** | layer | True when the layer is modal. |
-| **Layer is tracked** | layer | True when the layer is registered. Guard before referencing a layer. |
-| **Any popup is visible** | none | True when one or more popups are open. |
-| **A tooltip is visible** | none | True when a tooltip is active. |
+| **Is current screen** | `{layer} is current screen` | The screen is the one in front. |
+| **Can go back** | `Can go back` | Any screen is open, including the first one. For a Back button, compare `ScreenCount` to 1 instead. |
+| **Is open** | `{layer} is open` | The screen, popup, tooltip or other layer is visible. For a notification layer: a message is showing. |
+| **Is in state** | `{layer} is {state}` | See the list below. |
+| **Is any popup open** | `Any popup is open` | One or more popups are open. |
 
-> **Renamed in v1.2.0.0:** `Layer is fully open` is now **Layer is ready**.
+**Is in state** has these choices:
+
+| State | True when |
+|---|---|
+| *Visible*, *Hidden*, *Disabled*, *Current screen* | The layer's state is exactly that one (§6). The current screen is *Current screen*, not *Visible*: use **Is open** to test for both. |
+| *Fully open* | It is visible and not animating. |
+| *Animating* | It is opening or closing. |
+| *Accepting input* | It reacts to clicks and touches. |
+| *In back history* | The screen is open, in front or not. |
+| *Blocking input behind* | It stops the screens behind it from being clicked while it is in front. |
+| *Set up* | UIDirector controls the layer. |
 
 ---
 
@@ -536,277 +501,198 @@ These are **state-check** conditions (invertible, polled). Triggers are listed s
 
 | Expression | Returns | Description |
 |---|---|---|
-| `CurrentScreen()` | string | Active screen name, or `""`. |
-| `FocusedLayer()` | string | Active screen name, or `""`. Alias of `CurrentScreen()`; polled by companion addons. |
-| `PreviousScreen()` | string | Screen directly below the active one (where Go back leads), or `""`. |
-| `FocusStackDepth()` | number | Screens currently in the stack. `0` = none. |
-| `LayerState("name")` | string | `"visible"` / `"hidden"` / `"disabled"` / `"focused"` / `""`. |
-| `PreviousLayerState("name")` | string | The layer's prior state. |
-| `LayerRole("name")` | string | `"normal"` / `"popup"` / `"tooltip"` / `""`. |
-| `LayerData("name", "key")` | string | Stored custom value, or `""`. |
-| `TopPopup()` | string | Topmost open popup, or `""`. |
-| `ActiveTooltip()` | string | Active tooltip, or `""`. |
-| `CountTrackedLayers()` | number | Total registered layers. Use with `GetTrackedLayerByIndex` in a `Repeat` loop. |
-| `GetTrackedLayerByIndex(i)` | string | Tracked layer name at zero-based index `i`, or `""`. |
-| `LayerAnimProgress("name")` | number | 0–1 animation progress; `0` if idle. |
-| `LayerAnimDirection("name")` | string | `"opening"` / `"closing"` / `""`. |
-| `LastChangedLayer()` | string | Layer whose state most recently changed. Use inside triggers; polled by companion addons. |
-| `LastChangedState()` | string | New state of that layer. Use inside triggers. |
-
-> **Removed in v1.2.0.0:** `ScreenAtDepth(n)`. For a "Back to X" label use `PreviousScreen()`; for a depth indicator use `FocusStackDepth()`.
+| `CurrentScreen` | string | The current screen, or `""`. |
+| `PreviousScreen` | string | The screen `Go back` returns to, or `""`. |
+| `ScreenCount` | number | How many screens are open. Above 1 means there is a screen to go back to. |
+| `TopPopup` | string | The popup in front, or `""`. |
+| `ActiveTooltip` | string | The tooltip being shown, or `""`. |
+| `LayerData("name", "key")` | string | A value stored with `Set layer data`, or `""`. |
+| `LayerState("name")` | string | `"visible"`, `"hidden"`, `"disabled"` or `"focused"`. |
+| `LayerRole("name")` | string | `"normal"` for a screen or HUD, `"popup"`, `"tooltip"` or `"notification"`. |
+| `LayerAnimProgress("name")` | number | How far the layer's animation has played, 0 to 1. |
+| `LastChangedLayer` | string | The layer that last opened, closed or changed. Use it in triggers. |
+| `LastChangedState` | string | The state that layer changed to. |
 
 ---
 
 ## 13. Triggers Reference
 
-Triggers fire in response to state changes. A trigger with a layer-name parameter only fires for the matching layer.
+Each trigger takes a layer name. Leave it blank (`""`) to react to any layer and read `LastChangedLayer` to see which one it was. They work for screens, popups, tooltips and HUDs.
 
-| Trigger | Parameter | Fires when… / expressions to use inside |
-|---|---|---|
-| **On screen shown** | layer | A screen became the active screen. Use `FocusedLayer()`, `PreviousScreen()`. |
-| **On screen hidden** | layer | A screen left the focus stack. Use `PreviousScreen()`. |
-| **On popup opened** | layer | A popup became visible. Use `TopPopup()`. |
-| **On popup closed** | layer | A popup hid. |
-| **On layer opening** | layer | An opening animation started. Use `LayerAnimProgress()`, `LayerAnimDirection()`. |
-| **On layer opened** | layer | An opening animation finished. Safe point to enable controls or start effects. |
-| **On layer closing** | layer | A closing animation started. |
-| **On layer closed** | layer | A closing animation finished. Safe point to clean up. |
-| **On layer state changed** | layer | That specific layer's state changed. Use `LayerState()`, `PreviousLayerState()`. |
-| **On any layer state changed** | none | Any layer's state changed. Use `LastChangedLayer()`, `LastChangedState()`. |
+| Trigger | When |
+|---|---|
+| **On opening** | A layer starts to open. Fill in its texts here. |
+| **On opened** | A layer is fully open, after its animation. |
+| **On closing** | A layer starts to close. |
+| **On closed** | A layer is fully closed, after its animation. |
+| **On state changed** | A layer's state changes. Use `LastChangedState`. |
 
-> **Renamed/removed in v1.2.0.0:** `On layer fully opened` → **On layer opened**, `On layer fully closed` → **On layer closed**. The old `On layer transition complete` is gone, so use **On layer opened** / **On layer closed**. (`On screen shown` / `On screen hidden` are now first-class navigation triggers, not aliases.)
+A tooltip opens without an animation, so only **On opened** and **On closed** trigger for it. Notifications do not trigger any of these.
 
 ---
 
-## 14. System Use Cases
+## 14. Feature Recipes
 
-This section isolates each core UIDirector subsystem so you can learn one at a time before combining them. Every example uses the v1.2.0.0 action surface.
-
-### Registration System
-
-Tracks layers and assigns a role plus behavior flags.
-
-#### A - One-time setup with role assignment
+### Screens
 
 ```text
-Event: On start of layout
-  Action: UIDirector → Setup layer "Main Menu" as Screen
-  Action: UIDirector → Setup layer "Settings" as Screen
-  Action: UIDirector → Setup layer "Confirm Dialog" as Popup
-  Action: UIDirector → Setup layer "Tooltip" as Tooltip
-```
+Event: Touch → On tap gesture on SettingsButton
+  Action: UIDirector → Go to screen "Settings" (Open on top)
 
-#### B - Full-control setup with Setup layer (advanced)
-
-```text
-Event: On start of layout
-  Action: UIDirector → Setup layer "HUD" as Screen, modal false, sync collisions true
-  Action: UIDirector → Setup layer "Pause Menu" as Screen, modal true, sync collisions false
-```
-
-> **Tip:** Register once, before any navigation/popup action. Calling navigation before tracking silently does nothing (or logs in Debug Mode).
-
-#### C - Untrack one layer or everything
-
-```text
-Event: On "Reset UI" clicked
-  Action: UIDirector → Untrack "Tooltip"      // remove one layer
-  Action: UIDirector → Untrack ""             // blank = untrack all + clear every stack
-```
-
-### Layer State System
-
-Controls visible/interactive state and optional collision syncing.
-
-#### A - Keep a HUD visible outside the stack
-
-```text
-Event: On start of layout
-  Action: UIDirector → Setup layer "HUD" as Screen, modal false, sync collisions false
-  Action: UIDirector → Set "HUD" to Visible
-```
-
-#### B - Greyed-out (disabled) panel
-
-```text
-Event: On "Loading started"
-  Action: UIDirector → Set "Inventory" to Disabled   // visible but input blocked
-
-Event: On "Loading finished"
-  Action: UIDirector → Set "Inventory" to Visible
-```
-
-#### C - One-shot input gate during a cutscene
-
-```text
-Event: On cutscene start
-  Action: UIDirector → Set "HUD" input enabled: false   // visuals unchanged, input off
-
-Event: On cutscene end
-  Action: UIDirector → Set "HUD" input enabled: true
-```
-
-#### D - Collision-safe disabling
-
-```text
-Event: On start of layout
-  Action: UIDirector → Setup layer "HUD" as Screen, modal false, sync collisions true
-
-Event: On "Pause" clicked
-  Action: UIDirector → Go to screen "Pause Menu" (Push)
-  // HUD collisions disable only on instances that were enabled, then restore on resume.
-```
-
-### Navigation System (Focus Stack)
-
-Maintains screen history and exact restoration on back-navigation.
-
-#### A - Forward / back flow
-
-```text
-Event: Button "Settings" → On clicked
-  Action: UIDirector → Go to screen "Settings" (Push)
-
-Event: Button "Back" → On clicked
+Event: Touch → On tap gesture on BackButton
   Action: UIDirector → Go back
-```
 
-#### B - Collapse the stack to a target
-
-```text
-Event: Button "Home" clicked
-  Action: UIDirector → Go to screen "Main Menu" (Return to)   // unwind to Main Menu
-```
-
-#### C - Replace without history (loading → menu)
-
-```text
-Event: Loading complete
-  Action: UIDirector → Go to screen "Main Menu" (Replace)     // Loading drops out of history
-```
-
-#### D - Pop straight to the root
-
-```text
-Event: Button "Quit to title" clicked
+Event: Touch → On tap gesture on HomeButton
   Action: UIDirector → Go to first screen
 ```
 
-#### E - Show/hide a Back button automatically
-
-`Can go back` is a condition (use it to gate an action), not a readable expression:
+### Popup that asks a question
 
 ```text
-Event: UIDirector → Can go back
-  Action: Set Button "Back" visible → true
-Event: UIDirector → [X] Can go back   (condition inverted)
-  Action: Set Button "Back" visible → false
+Event: Touch → On tap gesture on DeleteButton
+  Action: UIDirector → Show popup "Confirm" for 0 seconds (0 = until hidden)
+
+Event: Touch → On tap gesture on YesButton
+  Action: UIDirector → Hide popup "Confirm"
+  Action: Delete the save
+
+Event: Touch → On tap gesture on NoButton
+  Action: UIDirector → Hide popup "Confirm"
 ```
 
-### Popup & Tooltip System
+The rest of this guide shortens the first action to `Show popup "Confirm"`.
 
-Temporary overlays that do not participate in focus history.
-
-#### A - Modal confirmation popup
+### Message that hides itself
 
 ```text
-Event: Button "Delete Save" clicked
-  Action: UIDirector → Popup: Show "Confirm Dialog"
-
-Event: Button "Yes" (in dialog) clicked
-  Action: UIDirector → Popup: Hide "Confirm Dialog"
-  Action: Delete save file
+Event: The game was saved
+  Action: UIDirector → Show popup "Saved" for 2 seconds
 ```
 
-#### B - Auto-dismiss toast
+### Tooltip
 
 ```text
-Event: Save complete
-  Action: UIDirector → Popup: Show timed "Toast" for 2000 ms
-  // Calling Popup: Hide "Toast" early cancels the timer.
+Event: Mouse → Cursor is over Sword
+  Action: UIDirector → Show popup "Hint"
+Event: System → Else
+  Action: UIDirector → Hide popup "Hint"
 ```
 
-#### C - Clear every popup at once
+Showing a tooltip that is already shown does nothing, so this can run every tick. Set the layer up as a Tooltip first; otherwise it is a popup.
+
+### HUD
 
 ```text
-Event: Before returning to menu
-  Action: UIDirector → Popup: Hide all
+Event: System → On start of layout
+  Action: UIDirector → Set up layer "HUD" as HUD (always visible)
+
+Event: The cutscene starts
+  Action: UIDirector → Set "HUD" Hidden
+
+Event: The cutscene ends
+  Action: UIDirector → Set "HUD" Visible
 ```
 
-#### D - Single-active tooltip behaviour
+### A Back button that hides itself
 
 ```text
-Event: Mouse over Item A
-  Action: UIDirector → Tooltip: Show "Item Tooltip"
-
-Event: Mouse over Item B
-  Action: UIDirector → Tooltip: Show "Item Tooltip"   // auto-hides the previous one
-
-Event: Mouse not over any item
-  Action: UIDirector → Tooltip: Hide active
+Event: System → UIDirector.ScreenCount > 1
+  Action: BackButton → Set visible
+Event: System → Else
+  Action: BackButton → Set invisible
 ```
 
-### Transition System
-
-Animated open/close transitions with state-safe interaction lockout.
-
-#### A - Per-layer override
+### Tell a screen what to show
 
 ```text
-Event: On start of layout
-  Action: UIDirector → Set "Settings" animation slideLeft, 450 ms, elasticOut, mirror on back true
+Event: Touch → On tap gesture on Item
+  Action: UIDirector → Set "Details" data "name" to Item.Name
+  Action: UIDirector → Go to screen "Details" (Open on top)
+
+Event: UIDirector → On "Details" opening
+  Action: NameText → Set text to UIDirector.LayerData("Details", "name")
 ```
 
-#### B - Gate logic until fully open
+### A window you can drag
+
+See the *Item window* layout of the example project.
+
+1. Put the window on its own layer. Give the title bar the **Drag & Drop** behavior and make every other part of the window a child of the title bar, so they move together.
+2. Set the layer up as a screen that leaves the screen behind it clickable:
 
 ```text
-Trigger: UIDirector → On layer opened "Checkout"
-  Action: Set SubmitButton enabled → true
+Event: System → On start of layout
+  Action: UIDirector → Set up layer "Details" as Screen (animation: Scale Up)
+  Action: UIDirector → Set "Details" block input behind: False
+
+Event: TitleBar → Is Drag & Drop dragging
+  Action: TitleBar → Set position to (clamp(Self.X, 150, LayoutWidth - 150), clamp(Self.Y, 122, LayoutHeight - 200))
 ```
 
-#### C - Emergency snap before a layout change
+The window opens again where the player left it. Because the buttons behind it still work, ignore the ones it covers: add an inverted *Touch → Is touching Window* to their events. Leave **block input behind** on if nothing behind the window should be clickable.
+
+### Notifications that stack up
+
+See the *Notifications* layout of the example project.
+
+1. Add a layer inside the container layer, for example `Notices`.
+2. Design **one** message on it, in the place where new messages should appear: a box, with a Text object as its child.
+3. Set the layer up as a notification and show messages:
 
 ```text
-Event: Before layout switch
-  Action: UIDirector → Finish animation on ""   // blank = all
-  Action: Go to layout "Game"
+Event: System → On start of layout
+  Action: UIDirector → Set up layer "Notices" as Notification (animation: Slide Right)
+
+Event: Player → On collision with Coin
+  Action: UIDirector → Show notification "Notices" with text "Coins found!" for 3 seconds
 ```
 
-### Persistence & Save/Load System
+UIDirector hides your design and makes a copy of it for each message. New messages appear where the design was. Older ones move up if the design is in the lower half of the screen, and down if it is in the upper half. When one leaves, the others close the gap. They keep moving while the game is paused, never block clicks, and are removed when the layout changes.
 
-Persists tracked layer metadata, the stack, and active overlays across layout changes.
+- **Text:** the message goes into the Text object with the instance tag `message`, or the first Text object if none has it. You can add more objects, such as an icon.
+- **Animation:** pick it in **Set up layer**. **Set animation** and tags work too, and so does FlourishCue on the design.
+- **Different kinds of message:** use one notification layer for each, such as `Achievements` and `Warnings`, each with its own design and place.
+- **Dismiss with a tap:** destroy the box, and its children go with it: *Touch → On touched Notice* → *Notice → Destroy*.
+- **Counting:** the hidden design is still an object, so `Notice.Count` is one higher than the number of messages. To check whether a message is showing, use **Is open**.
+
+Each copy starts with the behavior settings of the object type's first instance, so give the design object types of its own.
+
+#### Full control with your own events
+
+To change more than the text for each message, make the messages yourself on a HUD layer. `Notice` is a box with the **Tween** behavior, a number variable `slot`, and its text `NoticeText` as a child.
 
 ```text
-Event: On start of layout
-  Condition: Global "UIInited" = 0
-    Action: UIDirector → Setup layer "HUD" as Screen, modal false, sync collisions false
-    Action: UIDirector → Setup layer "Inventory" as Screen
-    Action: Set Global "UIInited" → 1
-  // With Persist Across Layouts on + the container marked Global, state restores automatically.
+Event: Something happened
+  // Move every older message up one place
+  Action: Notice → Add 1 to slot
+  Action: Notice → Stop Tween "climb"
+  Action: Notice → Tween "climb" property Y to 440 - Self.slot * 54 in 0.25 seconds
+  // Add the new one below them and slide it in
+  Action: System → Create object Notice on layer "HUD" at (LayoutWidth + 140, 440), create hierarchy: True
+  Action: NoticeText → Set text to "Coins found!"
+  Action: Notice → Tween "in" property X to 714 in 0.35 seconds
+  // Slide it out again
+  Action: System → Wait 3 seconds
+  Action: Notice → Tween "out" property X to LayoutWidth + 140 in 0.3 seconds (destroy: Yes)
 ```
 
-### Timescale System
-
-Per-instance timescale changes and managed global runtime timescale (see §17).
-
-#### A - Freeze gameplay while the menu animates
+### Close everything
 
 ```text
-Event: On start of layout
-  Action: UIDirector → Set "Pause Menu" timescale: objects 1, game-while-open 0
-
-Event: Button "Pause" clicked
-  Action: UIDirector → Go to screen "Pause Menu" (Push)
-  // runtime.timeScale → 0 (game frozen); Pause Menu instances keep animating (objects = 1).
+Event: Touch → On tap gesture on MenuButton
+  Action: UIDirector → Hide popup ""
+  Action: UIDirector → Go to first screen
 ```
 
-#### B - Clear all timescale overrides on a layer
+### Turn off HUD collisions while a menu is open
 
 ```text
-Event: On "Reset options" clicked
-  Action: UIDirector → Set "Pause Menu" timescale: objects 1, game-while-open 1
-  // objects 1 = normal speed now; game-while-open 1 = no global override on open.
+Event: System → On start of layout
+  Action: UIDirector → Set up layer "HUD" as HUD (always visible)
+  Action: UIDirector → Set "HUD" collisions off when hidden: True
 ```
+
+Collisions are also off while the layer animates, and while a screen that blocks input is in front of it. Popups do not change them. Only objects that had collisions on are turned off, and only those are turned on again.
 
 ---
 
@@ -826,29 +712,29 @@ A game with Main Menu, Settings, and Credits. Open Settings or Credits from the 
 ```
 // ── Layout Start ──
 Event: On start of layout
-  Action: UIDirector → Setup layer "Main Menu" as Screen
-  Action: UIDirector → Setup layer "Settings" as Screen
-  Action: UIDirector → Setup layer "Credits" as Screen
-  Action: UIDirector → Go to screen "Main Menu" (Push)
+  Action: UIDirector → Set up layer "Main Menu" as Screen
+  Action: UIDirector → Set up layer "Settings" as Screen
+  Action: UIDirector → Set up layer "Credits" as Screen
+  Action: UIDirector → Go to screen "Main Menu" (Open on top)
 
 // ── Navigation ──
 Event: Button "Settings" → On clicked
-  Action: UIDirector → Go to screen "Settings" (Push)
+  Action: UIDirector → Go to screen "Settings" (Open on top)
 
 Event: Button "Credits" → On clicked
-  Action: UIDirector → Go to screen "Credits" (Push)
+  Action: UIDirector → Go to screen "Credits" (Open on top)
 
 Event: Button "Back" (on any screen) → On clicked
   Action: UIDirector → Go back
 
-// ── Show Back button only when there's history ──
-Event: UIDirector → Can go back
+// ── Show Back button only when there is a screen to go back to ──
+Event: System → UIDirector.ScreenCount > 1
   Action: Set Button "Back" visible → true
-Event: UIDirector → [X] Can go back   (condition inverted)
+Event: System → Else
   Action: Set Button "Back" visible → false
 
 // ── Sound on screen changes ──
-Trigger: UIDirector → On any layer state changed
+Trigger: UIDirector → On "" state changed
   Condition: UIDirector.LastChangedState = "focused"
     Action: Play sound "screen_open"
 ```
@@ -859,28 +745,25 @@ Trigger: UIDirector → On any layer state changed
 
 A HUD stays visible during play. Pausing shows the Pause Menu over the HUD; the HUD stays visible but non-interactive while paused, and the game freezes.
 
-- `HUD` → Screen, **modal false** - stays visible while other screens are focused.
-- `Pause Menu` → Screen, **modal true** - disables all other screens (including HUD) while focused.
+- `HUD` is always visible and blocks nothing.
+- `Pause Menu` is a screen: while it is open, the HUD ignores clicks.
 
 ```
 // ── Layout Start ──
 Event: On start of layout
-  Action: UIDirector → Setup layer "HUD" as Screen, modal false, sync collisions false
-  Action: UIDirector → Setup layer "Pause Menu" as Screen, modal true, sync collisions false
-  Action: UIDirector → Set "HUD" to Visible
+  Action: UIDirector → Set up layer "HUD" as HUD (always visible)
+  Action: UIDirector → Set up layer "Pause Menu" as Screen
 
-  // Freeze the game when the pause menu opens, keep the menu itself animated
-  Action: UIDirector → Set "Pause Menu" timescale: objects 1, game-while-open 0
+  // Freeze the game when the pause menu opens
+  Action: UIDirector → Set game time scale to 0 while "Pause Menu" is open
 
 // ── Pause / Unpause ──
 Event: Key "Escape" → On pressed
-  Condition: NOT UIDirector → Screen "Pause Menu" is the active screen
-    Action: UIDirector → Go to screen "Pause Menu" (Push)
-
-Event: Key "Escape" → On pressed
-  Condition: UIDirector → Screen "Pause Menu" is the active screen
+  Sub-event: UIDirector → "Pause Menu" is current screen
     Action: UIDirector → Go back
-    // HUD interactive state and runtime.timeScale both restored automatically
+    // The HUD takes clicks again and the game speed is restored
+  Sub-event: System → Else
+    Action: UIDirector → Go to screen "Pause Menu" (Open on top)
 
 Event: Button "Resume" (in Pause Menu) → On clicked
   Action: UIDirector → Go back
@@ -890,16 +773,17 @@ Event: Button "Resume" (in Pause Menu) → On clicked
 
 ### Use Case 3 - Inventory with Sub-Screens (pass data)
 
-An Item Detail screen opens when the player clicks an item. Pass context with **Go to screen with data**, read it with `LayerData()` in the `On screen shown` trigger.
+An Item Detail screen opens when the player clicks an item. Store what was picked with **Set layer data**, and read it with `LayerData` when the screen opens.
 
 ```
 // ── Player clicks an item ──
 Event: ItemSlot → On clicked
-  Action: UIDirector → Set "Item Detail" data "itemName" = ItemSlot.ItemName
-  Action: UIDirector → Go to screen "Item Detail" with data "itemId" = ItemSlot.ItemId
+  Action: UIDirector → Set "Item Detail" data "itemName" to ItemSlot.ItemName
+  Action: UIDirector → Set "Item Detail" data "itemId" to ItemSlot.ItemId
+  Action: UIDirector → Go to screen "Item Detail" (Open on top)
 
 // ── Item Detail opens ──
-Trigger: UIDirector → On screen shown "Item Detail"
+Trigger: UIDirector → On "Item Detail" opening
   Action: Set Text "ItemName" → UIDirector.LayerData("Item Detail", "itemName")
   Action: Set Text "ItemId"   → UIDirector.LayerData("Item Detail", "itemId")
 
@@ -912,29 +796,21 @@ Event: Button "Back" → On clicked
 
 ### Use Case 4 - Confirmation Dialog
 
-A confirmation popup blocks background input until the player responds.
+A confirmation popup blocks clicks behind it until the player responds. There is no need to disable the buttons behind it.
 
 ```
 // ── Open ──
 Event: Button "Delete Save" → On clicked
-  Action: UIDirector → Popup: Show "Confirm Dialog"
-
-// ── Disable the trigger button while the dialog is open ──
-Trigger: UIDirector → On popup opened "Confirm Dialog"
-  Action: Set Button "Delete Save" enabled → false
+  Action: UIDirector → Show popup "Confirm Dialog"
 
 // ── Confirm ──
 Event: Button "Yes, Delete" (in dialog) → On clicked
-  Action: UIDirector → Popup: Hide "Confirm Dialog"
+  Action: UIDirector → Hide popup "Confirm Dialog"
   Action: Delete save file
 
 // ── Cancel ──
 Event: Button "Cancel" (in dialog) → On clicked
-  Action: UIDirector → Popup: Hide "Confirm Dialog"
-
-// ── Re-enable after it closes ──
-Trigger: UIDirector → On popup closed "Confirm Dialog"
-  Action: Set Button "Delete Save" enabled → true
+  Action: UIDirector → Hide popup "Confirm Dialog"
 ```
 
 ---
@@ -951,57 +827,55 @@ Hovering equipment slots shows a tooltip; moving to another slot swaps it instan
 
 ```
 Event: Mouse is over "Sword Slot"
-  Condition: UIDirector.ActiveTooltip ≠ "Tooltip"
-    Action: UIDirector → Set "Tooltip" data "text" = "Iron Sword - Atk +12"
-    Action: UIDirector → Tooltip: Show "Tooltip"
+  Action: UIDirector → Set "Tooltip" data "text" to "Iron Sword - Atk +12"
+  Action: UIDirector → Show popup "Tooltip"
 
 Event: Mouse is over "Shield Slot"
-  Condition: UIDirector.ActiveTooltip ≠ "Tooltip"
-    Action: UIDirector → Set "Tooltip" data "text" = "Wooden Shield - Def +5"
-    Action: UIDirector → Tooltip: Show "Tooltip"
+  Action: UIDirector → Set "Tooltip" data "text" to "Wooden Shield - Def +5"
+  Action: UIDirector → Show popup "Tooltip"
 
-// ── Update tooltip text when it changes state ──
-Trigger: UIDirector → On layer state changed "Tooltip"
+// ── Keep the text up to date ──
+Event: Every tick
   Action: Set Text "TooltipText" → UIDirector.LayerData("Tooltip", "text")
 
 // ── Hide when not hovering anything ──
 Event: NOT (Mouse is over "Sword Slot" OR Mouse is over "Shield Slot")
-  Action: UIDirector → Tooltip: Hide active
+  Action: UIDirector → Hide popup "Tooltip"
 ```
 
 ---
 
 ### Use Case 6 - HUD with Collision Management
 
-A top-down game where HUD hitboxes must not collide with game objects while the pause menu is open. Enable collision sync at registration:
+A top-down game where HUD hitboxes must not collide with game objects while the pause menu is open. Turn it on where you set up the layer:
 
 ```
 Event: On start of layout
-  Action: UIDirector → Setup layer "HUD" as Screen, modal false, sync collisions true
+  Action: UIDirector → Set up layer "HUD" as HUD (always visible)
+  Action: UIDirector → Set "HUD" collisions off when hidden: True
 ```
 
-When the Pause Menu focuses and the HUD becomes non-interactive, UIDirector disables `collisionsEnabled` only on instances that **currently have collisions on**, and restores exactly those when the HUD is interactive again. Instances you deliberately set collisions-off are never touched.
+While the Pause Menu is open, UIDirector turns collisions off only on instances that **currently have collisions on**, and restores exactly those when the menu closes. Instances you deliberately set collisions-off are never touched.
 
 ---
 
 ### Use Case 7 - Full-Screen Cutscene Overlay
 
-A modal overlay covers the UI during a cutscene, then fades out.
+An overlay screen covers the UI during a cutscene, then fades out.
 
 ```
 // ── Start ──
 Event: Trigger "StartCutscene"
-  Action: UIDirector → Set "Cutscene Overlay" animation fade, 500 ms, linear, mirror on back false
-  Action: UIDirector → Go to screen "Cutscene Overlay" (Push)   // modal: blocks everything
+  Action: UIDirector → Set "Cutscene Overlay" animation to Fade (500 ms, Linear, reverse on back: False)
+  Action: UIDirector → Go to screen "Cutscene Overlay" (Open on top)   // blocks everything behind it
 
 // ── End ──
 Event: Trigger "EndCutscene"
   Action: UIDirector → Go back
 
-// ── Sync cutscene content with the fade-in ──
+// ── Fade the text in with the overlay ──
 Event: Every tick
-  Condition: UIDirector → Layer "Cutscene Overlay" is animating
-  Condition: UIDirector.LayerAnimDirection("Cutscene Overlay") = "opening"
+  Condition: UIDirector → "Cutscene Overlay" is Animating
     Action: Set opacity "CutsceneText" → UIDirector.LayerAnimProgress("Cutscene Overlay") × 100
 ```
 
@@ -1013,15 +887,15 @@ A "Game Over" sting fires only when the fade-in finishes, not when it starts.
 
 ```
 Event: Player health ≤ 0
-  Action: UIDirector → Go to screen "Game Over" (Push)
+  Action: UIDirector → Go to screen "Game Over" (Open on top)
 
 // ── Fire exactly when fully visible ──
-Trigger: UIDirector → On layer opened "Game Over"
+Trigger: UIDirector → On "Game Over" opened
   Action: Play sound "gameover_sting"
   Action: Set buttons visible → true
 
 // ── Hide buttons while still animating in ──
-Trigger: UIDirector → On layer opening "Game Over"
+Trigger: UIDirector → On "Game Over" opening
   Action: Set buttons visible → false
 ```
 
@@ -1033,35 +907,32 @@ The player can be several steps deep; "Skip Tutorial" jumps all the way back to 
 
 ```
 Event: Button "Next" → On clicked
-  Action: UIDirector → Go to screen "Tutorial Step 2" (Push)
+  Action: UIDirector → Go to screen "Tutorial Step 2" (Open on top)
 
 Event: Button "Next" (Step 2) → On clicked
-  Action: UIDirector → Go to screen "Tutorial Step 3" (Push)
+  Action: UIDirector → Go to screen "Tutorial Step 3" (Open on top)
 
 // ── Skip straight back ──
 Event: Button "Skip Tutorial" → On clicked
-  Action: UIDirector → Go to screen "Main Menu" (Return to)
+  Action: UIDirector → Go to screen "Main Menu" (Go back to it)
 ```
 
 ---
 
 ### Use Case 10 - Multi-Layout Game with Persistent UI State
 
-The inventory stays open at the same stack depth across an overworld → dungeon transition. Enable **Persist Across Layouts**.
+The inventory stays open across an overworld → dungeon transition. Turn on **Persist Across Layouts** and mark the container layer as **Global** in Construct 3, so both layouts have the same layers.
 
 ```
 // ── In each layout ──
 Event: On start of layout
-  Condition: Global "UIInited" = 0
-    Action: UIDirector → Setup layer "HUD" as Screen, modal false, sync collisions false
-    Action: UIDirector → Setup layer "Inventory" as Screen
-    Action: Set Global "UIInited" → 1
-  // UIDirector restores the saved state automatically; if Inventory was focused, it stays focused.
+  Action: UIDirector → Set up layer "HUD" as HUD (always visible)
+  Action: UIDirector → Set up layer "Inventory" as Screen
+  // Setting up a screen that is still open does not close it.
 
 // ── Transition ──
 Event: Player enters dungeon door
   Action: Go to layout "Dungeon"
-  // UIDirector serialises its state before the layout ends and restores it after.
 ```
 
 ---
@@ -1072,13 +943,12 @@ A persistent debug overlay reading UIDirector expressions:
 
 ```
 Event: On start of layout
-  // ... other registrations ...
-  Action: UIDirector → Setup layer "Debug Overlay" as Screen, modal false, sync collisions false
-  Action: UIDirector → Set "Debug Overlay" to Visible
+  // ... other layers ...
+  Action: UIDirector → Set up layer "Debug Overlay" as HUD (always visible)
 
 Event: Every tick
   Action: Set "DebugText" → "Screen: " & UIDirector.CurrentScreen
-    & newline & "Depth:  " & UIDirector.FocusStackDepth
+    & newline & "Open:   " & UIDirector.ScreenCount
     & newline & "Popup:  " & UIDirector.TopPopup
     & newline & "Tip:    " & UIDirector.ActiveTooltip
     & newline & "Last:   " & UIDirector.LastChangedLayer & " → " & UIDirector.LastChangedState
@@ -1088,58 +958,54 @@ Event: Every tick
 
 ---
 
-### Use Case 12 - Loading Screen (Replace)
+### Use Case 12 - Loading Screen
 
 Show a loading screen, then replace it so the player cannot go back to it.
 
 ```
 Event: On start of layout
-  Action: UIDirector → Setup layer "Loading" as Screen
-  Action: UIDirector → Setup layer "Main Menu" as Screen
-  Action: UIDirector → Go to screen "Loading" (Push)
+  Action: UIDirector → Set up layer "Loading" as Screen
+  Action: UIDirector → Set up layer "Main Menu" as Screen
+  Action: UIDirector → Go to screen "Loading" (Open on top)
 
 Event: Loading complete
-  Action: UIDirector → Go to screen "Main Menu" (Replace)
-  // Focus stack now contains only "Main Menu"; "Loading" is gone from history.
+  Action: UIDirector → Go to screen "Main Menu" (Replace current screen)
+  // "Loading" is closed and Go back cannot return to it.
 ```
 
 ---
 
 ### Use Case 13 - Toast Notification (Auto-dismiss Popup)
 
-A "Game Saved" banner appears briefly and disappears on its own.
+A "Game Saved" banner appears briefly and disappears on its own. For several messages at once, use `Show notification` (§14).
 
 ```
 Event: On save complete
-  Action: UIDirector → Popup: Show timed "Toast Banner" for 2000 ms
+  Action: UIDirector → Show popup "Toast Banner" for 2 seconds
 
 // ── Optional reaction when it closes ──
-Trigger: UIDirector → On popup closed "Toast Banner"
+Trigger: UIDirector → On "Toast Banner" closed
   Action: Play sound "whoosh"
 ```
 
-The popup plays its normal open/close animations. Calling `Popup: Hide "Toast Banner"` before the timer expires cancels it and hides immediately.
+The popup plays its normal open/close animations. Calling `Hide popup "Toast Banner"` before the timer expires cancels it and hides immediately.
 
 ---
 
-### Use Case 14 - Direction-Aware Tab Navigation (Mirror)
+### Use Case 14 - Tabs That Slide Back the Other Way
 
-Settings tabs (Audio, Video, Controls) slide in from the right; pressing Back slides the current tab out to the right.
+Settings tabs (Audio, Video, Controls) slide in from the left; pressing Back slides the current tab out to the right.
 
 ```
 Event: On start of layout
-  Action: UIDirector → Setup layer "Audio" as Screen
-  Action: UIDirector → Setup layer "Video" as Screen
-  Action: UIDirector → Setup layer "Controls" as Screen
-
-  Action: UIDirector → Set "Audio" animation slideLeft, 300 ms, easeOut, mirror on back true
-  Action: UIDirector → Set "Video" animation slideLeft, 300 ms, easeOut, mirror on back true
-  Action: UIDirector → Set "Controls" animation slideLeft, 300 ms, easeOut, mirror on back true
-
-  Action: UIDirector → Go to screen "Audio" (Push)
+  Action: UIDirector → Set up layer "Audio" as Screen (animation: Default, tags: "tab")
+  Action: UIDirector → Set up layer "Video" as Screen (animation: Default, tags: "tab")
+  Action: UIDirector → Set up layer "Controls" as Screen (animation: Default, tags: "tab")
+  Action: UIDirector → Set animation of layers tagged "tab" to Slide Left (300 ms, Ease Out, reverse on back: True)
+  Action: UIDirector → Go to screen "Audio" (Open on top)
 
 Event: Tab "Video" clicked
-  Action: UIDirector → Go to screen "Video" (Push)    // slides in from left
+  Action: UIDirector → Go to screen "Video" (Open on top)    // slides in from left
 
 Event: Button "Back" clicked
   Action: UIDirector → Go back                          // slides out to the right
@@ -1147,37 +1013,24 @@ Event: Button "Back" clicked
 
 ---
 
-### Use Case 15 - "Back to X" Label & Depth Indicator
+### Use Case 15 - "Back to X" Label & Screen Count
 
-Show where Back leads and how deep the player is. (`ScreenAtDepth` was removed in v1.2.0.0; use `PreviousScreen()` + `FocusStackDepth()`.)
+Show where Back leads and how many screens are open.
 
 ```
 Event: Every tick
   Action: Set Text "BackLabel" → "‹ " & UIDirector.PreviousScreen
   Action: Set "BackLabel" visible → (UIDirector.PreviousScreen ≠ "")   // empty when nothing is below
-  Action: Set Text "DepthLabel" → "Depth: " & UIDirector.FocusStackDepth
+  Action: Set Text "DepthLabel" → "Open screens: " & UIDirector.ScreenCount
 ```
 
 To show a full breadcrumb path, keep your own ordered list and push/pop it alongside your navigation, or read `CurrentScreen()` and `PreviousScreen()` for the last two levels.
 
 ---
 
-### Use Case 16 - Dim Scrim on Modal Screens & Popups
+### Use Case 16 - Darken What Is Behind Screens and Popups
 
-A semi-transparent overlay appears behind any modal screen or popup, automatically.
-
-**Setup (Properties Bar):** Dim Layer = `"Dim"`, Dim Opacity = `0.5`.
-
-```
-[UI]
-    [Tooltip]
-    [Confirm Dialog]   ← Popup role
-    [Dim]              ← managed automatically (do NOT track)
-    [Settings]         ← Screen, modal
-    [Main Menu]        ← Screen, modal
-```
-
-No event-sheet code needed. Place the Dim layer above screens but below popups so it covers screens, not popups.
+Add a `Dim` layer with a black rectangle inside the container, and set the **Dim Layer** property to `Dim` and **Dim Opacity** to 50%. No events needed. See §9.
 
 ---
 
@@ -1190,7 +1043,7 @@ Event: On Home Button clicked
   Action: UIDirector → Go to first screen
 ```
 
-Use **Go to first screen** instead of chaining multiple `Go back` calls - it handles stacks of any depth in one action.
+Use **Go to first screen** instead of chaining multiple `Go back` calls - it works from any depth.
 
 ---
 
@@ -1199,25 +1052,25 @@ Use **Go to first screen** instead of chaining multiple `Go back` calls - it han
 A Submit button stays disabled until its screen finishes animating in.
 
 ```
-Trigger: UIDirector → On layer opening "Checkout"
+Trigger: UIDirector → On "Checkout" opening
   Action: Set SubmitButton enabled → false
 
-Trigger: UIDirector → On layer opened "Checkout"
+Trigger: UIDirector → On "Checkout" opened
   Action: Set SubmitButton enabled → true
 ```
 
-Or poll it: `Layer "Checkout" is ready` (true only when visible/focused **and** done animating).
+Or test it with a condition: `"Checkout" is Fully open`.
 
 ---
 
-### Use Case 19 - Emergency Clear (Hide All + Finish All)
+### Use Case 19 - Close Everything Before a Layout Change
 
-Before a layout change, clear popups and snap animations so no stale state carries over.
+With **Persist Across Layouts** off this happens by itself. With it on, close what should not follow the player.
 
 ```
 Event: On "Return to Menu" clicked
-  Action: UIDirector → Popup: Hide all
-  Action: UIDirector → Finish animation on ""    // blank = all
+  Action: UIDirector → Hide popup ""
+  Action: UIDirector → Go to first screen
   Action: Go to layout "Main Menu"
 ```
 
@@ -1229,11 +1082,11 @@ A shop dialog pops in/out with a scale + back-ease for punchy feedback.
 
 ```text
 Event: On start of layout
-  Action: UIDirector → Setup layer "Shop Dialog" as Screen
-  Action: UIDirector → Set "Shop Dialog" animation scaleUp, 280 ms, backOut, mirror on back true
+  Action: UIDirector → Set up layer "Shop Dialog" as Screen
+  Action: UIDirector → Set "Shop Dialog" animation to Scale Up (280 ms, Back Out, reverse on back: True)
 
 Event: Button "Open Shop" clicked
-  Action: UIDirector → Go to screen "Shop Dialog" (Push)
+  Action: UIDirector → Go to screen "Shop Dialog" (Open on top)
 
 Event: Button "Close Shop" clicked
   Action: UIDirector → Go back
@@ -1241,21 +1094,18 @@ Event: Button "Close Shop" clicked
 
 Scale animations include a separate fast opacity tween, so they stay readable even with elastic/back easing.
 
-### Use Case 21 - Per-Screen Transitions from Setup Alone
-
-**Scenario:** every screen in a menu flow enters differently, and you do not want a wall of `Set animation` actions next to every `Setup layer`.
+### Use Case 21 - A Different Animation for Every Screen
 
 ```text
 Event: On start of layout
-  // Each screen registers with its own transition in one action.
-  Action: UIDirector → Setup layer with transition "MainMenu" as Screen with Fade, -1 ms, Use plugin default, mirror on back False
-  Action: UIDirector → Setup layer with transition "Settings" as Screen with Slide Left, 250 ms, Ease Out, mirror on back True
-  Action: UIDirector → Setup layer with transition "Credits"  as Screen with Slide Up, 400 ms, Bounce Out, mirror on back False
-  Action: UIDirector → Setup layer with transition "ConfirmQuit" as Popup with Scale Up, 180 ms, Back Out, mirror on back False
-  Action: UIDirector → Go to screen "MainMenu" (Push)
+  Action: UIDirector → Set up layer "MainMenu" as Screen (animation: Fade)
+  Action: UIDirector → Set up layer "Settings" as Screen (animation: Slide Left)
+  Action: UIDirector → Set up layer "Credits" as Screen (animation: Slide Up)
+  Action: UIDirector → Set up layer "ConfirmQuit" as Popup (animation: Scale Up)
+  Action: UIDirector → Go to screen "MainMenu" (Open on top)
 ```
 
-`-1` duration and **Use plugin default** mean "follow the Transitions properties for this field". `MainMenu` above takes the project's default duration and easing but overrides only the animation type, so tuning the global feel later still moves it.
+Each layer uses the default duration and easing from the plugin properties, so you can tune the feel of all of them in one place. Use `Set animation` for a layer that needs its own, or `Set animation by tag` for a group of layers.
 
 ### Use Case 22 - Fixed HUD Bar with Sliding Contents
 
@@ -1265,7 +1115,7 @@ Event: On start of layout
 
 ```text
 !UI                          (group, UI Container Layer)
-  └─ UI - HUD                (tracked as Screen)
+  └─ UI - HUD                (a screen)
        UI_AnchorBottomBar    (Anchor: bottom-centre)
          ├─ UI_AbilityButton (child)
          └─ UI_AbilityButton (child)
@@ -1274,8 +1124,9 @@ Event: On start of layout
 ```text
 // Plugin property: Anchored Objects = "Stay in place"
 Event: On start of layout
-  Action: UIDirector → Setup layer with transition "UI - HUD" as Screen with Slide Up, 300 ms, Ease Out, mirror on back True
-  Action: UIDirector → Go to screen "UI - HUD" (Push)
+  Action: UIDirector → Set up layer "UI - HUD" as Screen
+  Action: UIDirector → Set "UI - HUD" animation to Slide Up (300 ms, Ease Out, reverse on back: True)
+  Action: UIDirector → Go to screen "UI - HUD" (Open on top)
 ```
 
 The anchor never moves, so the bar cannot drift off a differently-sized screen mid-animation, while the buttons parented to it animate against its live position. Switch the property to **Move with layer** if you would rather the whole bar slid in as one piece.
@@ -1286,8 +1137,9 @@ The anchor never moves, so the bar cannot drift off a differently-sized screen m
 
 ```text
 Event: On start of layout
-  Action: UIDirector → Setup layer with transition "UI - Game" as Screen with Slide Right, 400 ms, Ease Out, mirror on back True
-  Action: UIDirector → Go to screen "UI - Game" (Push)
+  Action: UIDirector → Set up layer "UI - Game" as Screen
+  Action: UIDirector → Set "UI - Game" animation to Slide Right (400 ms, Ease Out, reverse on back: True)
+  Action: UIDirector → Go to screen "UI - Game" (Open on top)
 
 // Nothing else to wire. The cursor behavior exposes _ownsPosition, so UIDirector
 // switches its clamp off for the transition, animates it with the layer, and hands
@@ -1302,16 +1154,17 @@ If the cursor addon predates the `_ownsPosition` contract, UIDirector reports `c
 
 ```text
 Event: On start of layout
-  Action: UIDirector → Setup layer "Table" as Screen        // physics bodies live here
-  Action: UIDirector → Setup layer with transition "Pause" as Screen with Slide Down, 220 ms, Ease Out, mirror on back True
-  Action: UIDirector → Go to screen "Table" (Push)
+  Action: UIDirector → Set up layer "Table" as Screen        // physics bodies live here
+  Action: UIDirector → Set up layer "Pause" as Screen
+  Action: UIDirector → Set "Pause" animation to Slide Down (220 ms, Ease Out, reverse on back: True)
+  Action: UIDirector → Go to screen "Table" (Open on top)
 
 Event: On "Pause" pressed
-  Action: UIDirector → Set "Pause" timescale: objects -1, game-while-open 0
-  Action: UIDirector → Go to screen "Pause" (Push)
+  Action: UIDirector → Set game time scale to 0 while "Pause" is open
+  Action: UIDirector → Go to screen "Pause" (Open on top)
 ```
 
-Physics objects are never repositioned by a transition, so the table is unaffected by the menu sliding in. Freezing the simulation is a **timescale** decision (see §17), kept separate from the animation on purpose.
+Physics objects are never repositioned by a transition, so the table is unaffected by the menu sliding in. Freezing the simulation is a **time scale** decision (see §17), separate from the animation.
 
 ### Use Case 25 - Staggered Button Entrance That Gates "Screen Ready"
 
@@ -1319,13 +1172,13 @@ Physics objects are never repositioned by a transition, so the table is unaffect
 
 ```text
 Event: On start of layout
-  Action: UIDirector → Setup layer with transition "MainMenu" as Screen with Fade, 200 ms, Ease Out, mirror on back False
-  Action: UIDirector → Go to screen "MainMenu" (Push)
+  Action: UIDirector → Set up layer "MainMenu" as Screen
+  Action: UIDirector → Set "MainMenu" animation to Fade (200 ms, Ease Out, reverse on back: False)
+  Action: UIDirector → Go to screen "MainMenu" (Open on top)
 
-Event: UIDirector → On layer opened
-  Condition: UIDirector → LastChangedLayer() = "MainMenu"
-    Action: <focus addon> → Focus first control
-    // Fires only after the layer tween AND every per-object animation have completed.
+Event: UIDirector → On "MainMenu" opened
+  Action: <focus addon> → Focus first control
+  // Triggers only after the layer animation AND every per-object animation have completed.
 ```
 
 Objects driven by `_playOpen` / `_playClose` are excluded from the layer sweep, so the two animation systems never fight over the same object. Any suspended Anchor or cursor clamp is also held off until the cascade ends.
@@ -1345,17 +1198,17 @@ Read it top down. The **behaviours visible** line proves UIDirector can see the 
 
 ### Other game-genre patterns
 
-**Platformer:** persistent HUD plus modal pause/settings screens with stacked back-navigation.
+**Platformer:** a HUD plus pause and settings screens with a back history.
 **Metroidvania:** map and inventory as independent screens; popups for key-item confirmations.
-**Top-down shooter:** timed warning popups, auto-dismiss indicators, modal upgrade dialogs.
-**Roguelike:** run summary / seed / death recap as screens; `Return to` for rapid reset flows.
-**JRPG:** deep focus stacks for party / equipment / skills with mirror-on-back transitions.
-**Visual novel:** tooltip glossary terms plus modal confirmation popups for route choices.
-**Puzzle:** dim layer plus popup hints, `Popup: Hide all` before restarting.
+**Top-down shooter:** timed warning popups, auto-dismiss indicators, upgrade popups.
+**Roguelike:** run summary / seed / death recap as screens; `Go to first screen` for quick restarts.
+**JRPG:** deep back histories for party / equipment / skills with reverse on back animations.
+**Visual novel:** glossary tooltips plus confirmation popups for route choices.
+**Puzzle:** dim layer plus popup hints, `Hide popup ""` before restarting.
 **Survival crafting:** crafting / recipe detail / confirmation layered cleanly.
-**City builder:** many non-modal utility panels alongside a focused settings stack.
+**City builder:** many panels with block input behind turned off alongside a settings screen.
 **Auto battler / idle:** timed shop and boost popups while the board HUD stays put.
-**Tactics:** ability-targeting overlays as modal screens that freeze gameplay via managed timescale.
+**Tactics:** ability-targeting overlays as screens that pause the game with Set game time scale.
 **Rhythm:** minimal transitions in gameplay, richer scale transitions for song select / results.
 
 ---
@@ -1368,76 +1221,65 @@ UIDirector exposes a live panel in the **C3 Debugger** (open with F12 while prev
 
 | Field | What it shows |
 |---|---|
-| Active screen | Name of the screen at the top of the focus stack |
-| Stack depth | Screens in the navigation history |
+| Active screen | Name of the screen in front |
+| Stack depth | Screens that are open |
 | Open popups | Number of currently open popups |
 | Active tooltip | Name of the visible tooltip, or `(none)` |
 | Animating layers | Layers currently mid-transition |
 | Runtime timescale | Current `runtime.timeScale` |
-| Total tracked | Layers registered with UIDirector |
+| Total tracked | Layers that are set up |
 | Debug mode | Whether logging is active - **click to toggle live** |
 
 **UIDirector: Focus Stack** - one row per screen, top-first (active labelled `◀ active`), showing each screen's state.
 
 **UIDirector: Open Popups** - one row per popup; auto-dismiss popups show `⏳ auto-dismiss`.
 
-**Layer: [name]** - one section per tracked layer: role; state (with direction + progress % while animating, e.g. `focused (opening 42%)`); previous state; modal & mirror-on-back flags (screens); sync-collisions flag; animation override; runtime-timescale values; and any custom data keys.
+**Layer: [name]** - one section per layer that is set up: role; state (with direction + progress % while animating, e.g. `focused (opening 42%)`); previous state; modal & mirror-on-back flags (screens); sync-collisions flag; animation override; tags; number of notifications on screen; runtime-timescale values; and any custom data keys.
 
 The panel updates every frame - watch state change live as you navigate, open popups, and trigger animations. It replaces the need for debug Text objects reading `CurrentScreen()` or `LayerState()` by hand.
 
 ---
 
-## 17. Timescale Control
+## 17. Pausing and Slowing the Game
 
-UIDirector controls timescale two ways, both through the single **Set timescale** action (`objects` = per-instance, `game-while-open` = managed global runtime timescale).
+`Set game time scale while open` changes the speed of the whole game while a screen or popup is open. UIDirector sets it when the layer opens and puts the old value back when it closes. The opening and closing animations keep playing at normal speed.
 
-### Per-object (instance) timescale
+```text
+Event: System → On start of layout
+  Action: UIDirector → Set up layer "Pause Menu" as Screen
+  Action: UIDirector → Set game time scale to 0 while "Pause Menu" is open
 
-The `objects` parameter sets `instance.timeScale` on every instance in the layer and its sublayers immediately. Pass `-1` to leave them unchanged.
+Event: Touch → On tap gesture on PauseButton
+  Action: UIDirector → Go to screen "Pause Menu" (Open on top)
 
-| Goal | Action |
+Event: Touch → On tap gesture on ResumeButton
+  Action: UIDirector → Go back
+```
+
+| Time scale | Effect while the layer is open |
 |---|---|
-| Keep UI animating while the game is paused | `Set "MyLayer" timescale: objects 1, game-while-open -1` |
-| Freeze a layer's animations | `Set "MyLayer" timescale: objects 0, game-while-open -1` |
-| Run a countdown at double speed | `Set "MyLayer" timescale: objects 2, game-while-open -1` |
-| Restore objects to follow the global timescale | `Set "MyLayer" timescale: objects 1, game-while-open -1` |
+| `0` | The game is paused |
+| `0.5` | Half speed |
+| `1` | Normal speed, also when an earlier screen paused the game |
+| `-1` | Leave the time scale alone (turns this off again) |
 
-This is a one-time apply - call it again if new instances appear on the layer.
+### Several layers at once
 
-### Managed runtime (game-while-open) timescale
-
-The `game-while-open` parameter stores a global runtime timescale on the layer. UIDirector applies it to `runtime.timeScale` when the layer **opens** and restores the previous value when it **closes**. Pass `-1` to clear/skip.
+Each layer puts back the value from the moment it opened:
 
 ```
-► On start of layout
-    UIDirector → Setup layer "PauseMenu" as Screen
-    UIDirector → Set "PauseMenu" timescale: objects 1, game-while-open 0
-    //                                       ↑ menu animates   ↑ game freezes when open
-
-► Player presses Pause
-    UIDirector → Go to screen "PauseMenu" (Push)
-    ✓ runtime.timeScale → 0 (game frozen); PauseMenu instances run at 1 (still animate)
-
-► Player presses Resume
-    UIDirector → Go back
-    ✓ runtime.timeScale restored to its previous value - game resumes
+Time scale is 1
+Open Pause (0)       → 0
+Open Slow-mo (0.5)   → 0.5
+Close Slow-mo        → 0
+Close Pause          → 1
 ```
 
-**To clear the override:** `Set "PauseMenu" timescale: objects 1, game-while-open 1` (or `-1` to skip).
+The time scale is also restored when the layout changes with **Persist Across Layouts** off, and when you use `Stop managing layer`.
 
-### Stacking behaviour
+### Keep objects moving in a paused game
 
-Managed runtime timescale stacks correctly across nested layers:
-
-```
-Start: runtime.timeScale = 1
-Open ScreenA (game-while-open 0)   → runtime = 0   (saved: 1)
-Open ScreenB (game-while-open 0.5) → runtime = 0.5 (saved: 0)
-Close ScreenB                      → runtime = 0   (ScreenA's value restored)
-Close ScreenA                      → runtime = 1   (original restored)
-```
-
-Each layer saves the timescale that was active when it opened, so restores are always accurate. The value is also restored safely on untrack and on layout teardown, preventing a permanently frozen game.
+A spinning icon on the pause menu stops too, because the whole game is paused. Give that object its own time scale with the System action *Set object time scale* `1`.
 
 ---
 
@@ -1451,7 +1293,7 @@ In **Addon SDK v2** the UIDirector instance **is** its own script interface - it
 const ui = runtime.objects.UIDirector?.getFirstInstance();
 if (!ui) return;
 
-ui._actFocusLayer("Main Menu");   // same as: Go to screen "Main Menu" (Push)
+ui._actFocusLayer("Main Menu");   // same as: Go to screen "Main Menu" (Open on top)
 ```
 
 The object-type name (`UIDirector`) comes from your project's object name.
@@ -1460,29 +1302,28 @@ The object-type name (`UIDirector`) comes from your project's object name.
 
 | Method | Parameters | Equivalent action |
 |---|---|---|
-| `_actTrackLayer` | `name, role, isModal, manageCollisions` | Setup layer (advanced). `role` = `"normal"`/`"popup"`/`"tooltip"` |
-| `_actUntrackLayer` | `name` | Untrack (one) |
-| `_actUntrackAllLayers` | none | Untrack (blank) |
-| `_actFocusLayer` | `name` | Go to screen (Push) |
-| `_actReplaceScreen` | `name` | Go to screen (Replace) |
-| `_actPopFocusToLayer` | `name` | Go to screen (Return to) |
-| `_actNavigateToScreenWithData` | `name, key, value` | Go to screen with data |
+| `_actSetUpLayer` | `name, role, animation, tags` | Set up layer. `role` = `"normal"`/`"popup"`/`"tooltip"`/`"hud"`/`"notification"`, `animation` = `null` for the default, `tags` = `""` for none |
+| `_actShowOverlay` | `name, seconds` | Show popup or tooltip. `0` = until hidden |
+| `_actHideOverlay` | `name` | Hide popup, tooltip or notifications. `""` = all |
+| `_actShowNotification` | `name, text, seconds` | Show notification. `0` = until hidden |
+| `_actSetGameTimeScale` | `name, timeScale` | Set game time scale while open. `-1` = off |
+| `_actUntrackLayer` | `name` | Stop managing layer |
+| `_actUntrackAllLayers` | none | Stop managing layer (blank) |
+| `_actFocusLayer` | `name` | Go to screen (Open on top) |
+| `_actReplaceScreen` | `name` | Go to screen (Replace current screen) |
+| `_actPopFocusToLayer` | `name` | Go to screen (Go back to it) |
 | `_actPopFocusStack` | none | Go back |
 | `_actNavigateBackToRoot` | none | Go to first screen |
-| `_actSetLayerState` | `name, state` | Set layer state. `state` = `"visible"`/`"hidden"`/`"disabled"` |
-| `_actSetLayerInteractable` | `name, enabled` | Set input enabled |
+| `_actSetLayerState` | `name, state` | Set visible. `state` = `"visible"`/`"hidden"`/`"disabled"` |
 | `_actSetLayerAnimation` | `name, type, durationMs, easing, mirrorOnBack` | Set animation. `type`/`easing` are strings |
-| `_actSetLayerModal` | `name, isModal` | Set modal |
-| `_actSetLayerTimescale` | `name, objectsTimescale, runtimeTimescale` | Set timescale |
-| `_actSetLayerData` | `name, key, value` | Set data |
-| `_actSetLayerCollisions` | `name, enabled` | Sync collisions |
-| `_actShowPopup` / `_actHidePopup` | `name` | Popup: Show / Hide |
-| `_actShowPopupFor` | `name, durationMs` | Popup: Show timed |
-| `_actCloseAllPopups` | none | Popup: Hide all |
-| `_actShowTooltip` / `_actHideTooltip` | `name` | Tooltip: Show / Hide |
-| `_actHideActiveTooltip` | none | Tooltip: Hide active |
-| `_actCompleteTransition` | `name` | Finish animation on one |
-| `_actSkipAllAnimations` | none | Finish animation on all |
+| `_actSetTagAnimation` | `tags, type, durationMs, easing, mirrorOnBack` | Set animation by tag. `""` = every layer |
+| `_actSetLayerModal` | `name, isModal` | Set block input behind |
+| `_actSetLayerData` | `name, key, value` | Set layer data |
+| `_actSetLayerCollisions` | `name, enabled` | Set collisions off when hidden |
+| `_actCompleteTransition` | `name` | Skip animation of one |
+| `_actSkipAllAnimations` | none | Skip animation of all |
+
+The method names used in older scripts, such as `_actTrackLayer` and `_actShowPopup`, still work.
 
 ### Complete script example
 
@@ -1491,9 +1332,9 @@ export function initUi(runtime) {
   const ui = runtime.objects.UIDirector?.getFirstInstance();
   if (!ui) return;
 
-  ui._actTrackLayer("Main Menu", "normal", true, false);
-  ui._actTrackLayer("Settings", "normal", true, false);
-  ui._actTrackLayer("Confirm Dialog", "popup", true, false);
+  ui._actSetUpLayer("Main Menu", "normal", null);
+  ui._actSetUpLayer("Settings", "normal", null);
+  ui._actSetUpLayer("Confirm Dialog", "popup", null);
 
   ui._actSetLayerAnimation("Settings", "slideLeft", 300, "easeOut", true);
   ui._actFocusLayer("Main Menu");
@@ -1505,7 +1346,7 @@ export function initUi(runtime) {
 Expressions and triggers are event-sheet features, not script methods. The recommended pattern is to catch a UIDirector trigger in the event sheet and forward the context into script:
 
 ```text
-Trigger: UIDirector → On any layer state changed
+Trigger: UIDirector → On "" state changed
   Action: Script → onUiLayerChanged(UIDirector.LastChangedLayer, UIDirector.LastChangedState)
 ```
 
@@ -1523,7 +1364,7 @@ export function onUiLayerChanged(layerName, state) {
 
 ## 19. UI Suite Integration
 
-UIDirector is designed to be the **navigation authority** in a UI suite (e.g. UIForge for gamepad/focus routing, FlourishCue for per-object animation). It has **no hard dependency** on any of them, and no addon looks another up by plugin ID - integration is rename-proof and automatic.
+UIDirector is designed to be the **navigation authority** in a UI suite (e.g. UIForge for gamepad and keyboard focus, ButtonKit for buttons, Virtual Cursor for a gamepad cursor, FlourishCue for per-object animation). It has **no hard dependency** on any of them, and no addon looks another up by plugin ID - integration is rename-proof and automatic.
 
 ### The frozen compatibility surface
 
@@ -1534,38 +1375,39 @@ Companion addons integrate only through UIDirector's already-shipping surface. T
 | Follow the active screen | Poll `LastChangedLayer()` + `LastChangedState()` each tick | Expressions (§12) |
 | Know if back is possible | `Can go back` condition | §11 |
 | Drive a Back button | `Go back` action | §10 |
+| Follow and close screens and popups from UIForge | The shared UI hub, on automatically | No events needed |
 | Per-object open/close animation in sync | Duck-typed `_playOpen` / `_playClose` / `_isAnimating` / `_finishAnimation` on layer instances | Animation barrier (below) |
 
 Because all of these already exist, **nothing needs to be added to UIDirector** for the suite to work.
 
 ### The animation barrier (per-object integration)
 
-When a layer opens or closes, UIDirector waits for **both** its own layer tween **and** any per-object transition behaviors on that layer before firing `On layer opened` / `On layer closed`. It detects those behaviors purely by duck typing - any behavior exposing `_playOpen` / `_playClose` / `_isAnimating` / `_finishAnimation` participates, with no hardcoded addon ID.
+When a layer opens or closes, UIDirector waits for **both** its own layer tween **and** any per-object transition behaviors on that layer before firing `On opened` / `On closed`. It detects those behaviors purely by duck typing - any behavior exposing `_playOpen` / `_playClose` / `_isAnimating` / `_finishAnimation` participates, with no hardcoded addon ID.
 
-This means staggered per-object entrances (e.g. FlourishCue buttons cascading in) finish *before* your "screen ready" logic runs, automatically. `Finish animation` calls `_finishAnimation()` on all detected behaviors and snaps the layer tween to the end.
+This means staggered per-object entrances (e.g. FlourishCue buttons cascading in) finish *before* your "screen ready" logic runs, automatically. `Skip animation` calls `_finishAnimation()` on all detected behaviors and snaps the layer tween to the end.
 
 ### Recommended wiring
 
 ```text
 Event: On start of layout
-  Action: UIDirector → Setup layer "MainMenu" as Screen
-  Action: UIDirector → Setup layer "Settings" as Screen
-  Action: UIDirector → Setup layer "ConfirmQuit" as Popup
-  Action: UIDirector → Go to screen "MainMenu" (Push)
+  Action: UIDirector → Set up layer "MainMenu" as Screen
+  Action: UIDirector → Set up layer "Settings" as Screen
+  Action: UIDirector → Set up layer "ConfirmQuit" as Popup
+  Action: UIDirector → Go to screen "MainMenu" (Open on top)
 ```
 
-- Place interactive controls on the correct UIDirector screen layer; modal blocking then gates them for free.
+- Place interactive controls on the correct UIDirector screen layer; what is behind the open screen or popup then ignores clicks by itself.
 - Keep UIDirector as the **only** owner of layer visible/interactive state.
-- Route a companion addon's "back requested" event to the **Go back** action; check **Can go back** first if you want to intercept (e.g. show a "Quit?" popup on the root screen).
+- Route a companion addon's "back requested" event to the **Go back** action; compare `ScreenCount` to 1 first if you want to intercept (e.g. show a "Quit?" popup on the root screen).
 
 ```text
 Event: <companion> On back requested
-  Condition: UIDirector → Can go back
+  Condition: System → UIDirector.ScreenCount > 1
     Action: UIDirector → Go back
 
 Event: <companion> On back requested
-  Condition: NOT UIDirector → Can go back   // at the root - confirm quit instead
-    Action: UIDirector → Popup: Show "ConfirmQuit"
+  Condition: System → UIDirector.ScreenCount ≤ 1   // the first screen - confirm quit instead
+    Action: UIDirector → Show popup "ConfirmQuit"
 ```
 
 > **Note:** Earlier drafts proposed extra JS bridge methods (`_goBack`, `_getLastChangedLayer`, `_getLastChangedState`). These are **no longer used** - the suite integrates entirely through the ACE surface and expressions above.
@@ -1641,7 +1483,7 @@ Sub-pixel differences are ignored, so pixel rounding and float noise do not trig
 
 ### Per-object animations (FlourishCue and friends)
 
-A behavior exposing `_playOpen` / `_playClose` animates its own host. Those objects are excluded from the layer sweep entirely, because they are already being driven, and UIDirector waits for all of them before firing **On layer opened** / **On layer closed**. Suspended position owners stay suspended until those finish too, so an anchored panel that also pops in never has Anchor switched back on halfway through its own animation.
+A behavior exposing `_playOpen` / `_playClose` animates its own host. Those objects are excluded from the layer sweep entirely, because they are already being driven, and UIDirector waits for all of them before firing **On opened** / **On closed**. Suspended position owners stay suspended until those finish too, so an anchored panel that also pops in never has Anchor switched back on halfway through its own animation.
 
 ---
 
@@ -1651,8 +1493,8 @@ C3's **Anchor** behavior repositions its object from the viewport every tick, wh
 
 | Setting | Behavior | Use when |
 |---|---|---|
-| **Move with layer** (default) | Anchor is suspended for the transition, the object animates with the layer, then Anchor is handed back and re-homes it | You want the whole UI to slide or scale as one piece |
-| **Stay in place** | Anchor keeps the object pinned; only the objects attached to it animate | You want an anchored bar, frame, or HUD edge to stay fixed while its contents move |
+| **Move with layer** | Anchor is suspended for the transition, the object animates with the layer, then Anchor is handed back and re-homes it | You want the whole UI to slide or scale as one piece |
+| **Stay in place** (default) | Anchor keeps the object pinned; only the objects attached to it animate | You want an anchored bar, frame, or HUD edge to stay fixed while its contents move |
 
 ### Anchored parents and their children
 
@@ -1670,8 +1512,9 @@ With **Move with layer**, the anchor and its children travel together and land b
 
 ```text
 Event: On start of layout
-  Action: UIDirector → Setup layer with transition "HUD" as Screen with Slide Up, 250 ms, Ease Out, mirror on back False
-  Action: UIDirector → Go to screen "HUD" (Push)
+  Action: UIDirector → Set up layer "HUD" as Screen
+  Action: UIDirector → Set "HUD" animation to Slide Up (250 ms, Ease Out, reverse on back: False)
+  Action: UIDirector → Go to screen "HUD" (Open on top)
   // With Anchored Objects = Stay in place, the anchored bars never move
   // and the buttons parented to them slide up into position.
 ```
@@ -1682,26 +1525,57 @@ Event: On start of layout
 
 ## 22. Tips and Common Mistakes
 
-**Layers must be inside the container group** (or anywhere in the layout if the container is blank). A layer at the wrong level won't be found - check the layer panel.
+**Nothing happens.** Look at the browser console (F12). UIDirector warns when a layer does not exist, is not set up yet or has the wrong role. Turn on **Debug Mode** for more detail.
 
-**Layer names are case-sensitive.** `"Main Menu"` and `"main menu"` are different layers.
+**Layer names must match exactly.** `"Main Menu"` and `"main menu"` are different layers. Keep every name unique inside the container.
 
-**Don't skip registration.** Every layer must be set up with `Setup layer`, `Setup layer (advanced)`, or `Setup layer with transition` before any other action targets it. Use **Layer is tracked** to guard if unsure.
+**The layer must be inside the container layer**, or the **UI Container Layer** property must be blank.
 
-**`Return to` needs history.** `Go to screen` in `Return to` mode only unwinds *back* to a screen already in the focus stack. On start of layout the history is empty, so it correctly does nothing - use `Push` to show a screen for the first time. UIDirector warns in the console if you ask it to return to a screen that was never visited.
+**`Go back to it` needs an open screen.** That mode only returns to a screen that is already in the back history. To open a screen for the first time use *Open on top*.
 
-**An object cannot be anchored and animated at once.** Anchor writes its object's position every tick, so a slide or scale can only move it if Anchor stands down. That is what the **Anchored Objects** property chooses (§21). If an anchored object refuses to animate, look there first.
+**Use `Set visible` for HUDs only.** It does not touch the back history. For screens use `Go to screen` and `Go back`, for popups `Show popup` and `Hide popup`.
 
-**A behavior that moves an object needs the `_ownsPosition` contract to animate with the layer.** Without it UIDirector detects the fight, hands the object over, and puts it back on its baseline - safe, but the object will not travel with the transition. See §20.
+**A tooltip that blocks clicks is a popup.** Set the layer up as a Tooltip at the start of the layout.
 
-**`Set layer state` vs `Go to screen`.** Use `Go to screen` for navigation (it manages history). Use `Set layer state` only to change visibility without touching the focus stack - e.g. a HUD that sits alongside screens.
+**Do not set up the dim layer.** UIDirector shows, hides and moves it by itself.
 
-**Non-modal + `Set … to Visible` = always-on layer.** Register a screen non-modal and set it Visible (not focused) and it stays visible regardless of what else is focused. That's the HUD pattern.
+**Layers ignore clicks while they animate.** Use **On opened** to start something when a screen is ready.
 
-**Animations block interaction.** While a layer animates, its `isInteractive` is false. To run logic only after it's done, use **On layer opened** / **On layer closed**, or poll **Layer is ready**.
+**An anchored object does not slide with the layer** unless **Anchored Objects** is *Move with layer*. See §21.
 
-**Combos arrive as indices.** In the event sheet you pick a label; at runtime UIDirector maps it to a string key. From script, the `_act…` methods take strings directly - no index juggling.
+**A behavior that moves its object needs the `_ownsPosition` contract** to animate with the layer. See §20.
 
-**`Popup: Hide all` / `Finish animation on ""` are great pre-transition resets.** Call them before a layout change to leave the UI in a known state.
+---
 
-**Don't track the Dim layer.** UIDirector manages its visibility and opacity automatically from the Dim Layer property.
+## 23. Upgrading from 1.3 or Earlier
+
+Projects made with an older version open and run without changes. The old actions, conditions and expressions still work, but no longer appear in the lists when you add something new.
+
+| Old | Use this now |
+|---|---|
+| Setup layer, Setup layer with transition | **Set up layer**, and **Set animation** for the duration and easing |
+| Setup layer (advanced) | **Set up layer**, **Set block input behind** and **Set collisions off when hidden** |
+| Setup as Screen with modal off, then Set to Visible | **Set up layer** as *HUD* |
+| Go to screen: Push / Replace / Return to | **Go to screen**: *Open on top* / *Replace current screen* / *Go back to it* |
+| Go to screen with data | **Set layer data**, then **Go to screen** |
+| Popup, Tooltip | **Show popup or tooltip**, **Hide popup or tooltip** |
+| Set timescale | **Set game time scale while open**. For single objects, the System action *Set object time scale*. |
+| Set input enabled | The System action *Set layer interactive*, or **Set visible**: *Disabled* |
+| Untrack | **Stop managing layer** (same action, new name) |
+| Finish animation | **Skip animation** (same action, new name) |
+| Layer is ready, animating, tracked, accepts input, blocks other screens, Screen is in navigation history | **Is in state** |
+| Layer is visible | **Is open** (same condition, new name) |
+| No screens are open, `FocusStackDepth` | `ScreenCount` |
+| `FocusedLayer` | `CurrentScreen` |
+| A tooltip is visible | `ActiveTooltip` ≠ `""` |
+| On screen shown / hidden, On popup opened / closed | **On opened**, **On closed** |
+| `LayerAnimDirection` | **On opening**, **On closing** |
+| On any layer state changed | **On state changed** with a blank name |
+
+### What behaves differently
+
+- **Layers really move.** Screens, popups, tooltips and the dim layer now come to the front whatever their order in the editor. Before, the order never changed.
+- **Changing layout closes screens and popups** when **Persist Across Layouts** is off, and restores the time scale.
+- **Show popup blocks clicks behind it.** The old Popup action did not, and still does not.
+- **On closed** now also triggers for screens closed by `Go to first screen` and *Replace current screen*.
+- **Going to the current screen** does nothing.

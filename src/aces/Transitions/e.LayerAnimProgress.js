@@ -1,14 +1,14 @@
 export const config = {
   returnType: "number",
   description:
-    "Returns a layer's animation progress from 0 to 1 (0 if idle). Use to sync custom effects like fading music with a screen's transition.",
+    "How far the layer's animation has played, from 0 to 1.",
   highlight: false,
   isDeprecated: false,
   params: [
     {
       id: "layerName",
-      name: "Layer name",
-      desc: "The tracked layer to query.",
+      name: "Layer",
+      desc: "The name of the layer.",
       type: "string",
     },
   ],

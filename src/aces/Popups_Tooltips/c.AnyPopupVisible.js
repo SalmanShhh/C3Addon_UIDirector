@@ -1,8 +1,8 @@
 export const config = {
-  listName: "Any popup is visible",
-  displayText: "Any popup is visible",
+  listName: "Is any popup open",
+  displayText: "Any popup is open",
   description:
-    "True when one or more popups are open. Use to dim the background or block input while a dialog is showing.",
+    "True if one or more popups are open.",
   isTrigger: false,
   isInvertible: true,
   highlight: false,

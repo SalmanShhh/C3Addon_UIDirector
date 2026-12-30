@@ -1,9 +1,9 @@
 export const config = {
   returnType: "string",
   description:
-    "Returns a layer's animation direction: 'opening', 'closing', or empty. Use to play different sounds based on whether a screen is coming in or going out.",
+    "Deprecated. Use On opening and On closing instead.",
   highlight: false,
-  isDeprecated: false,
+  isDeprecated: true,
   params: [
     {
       id: "layerName",
