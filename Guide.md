@@ -4,7 +4,7 @@
 
 This guide describes **version 1.4.0.0**. Coming from an older version? Your events keep working: see [§23](#23-upgrading-from-13-or-earlier).
 
-**New here?** Open `examples/UI Director Example.c3p` in Construct 3 (with the addon installed). Each layout shows one feature with a handful of events: screens, popups and tooltips, a pause menu, animations, a window you can drag and notifications that stack up.
+**New here?** Open `examples/UI Director Example.c3p` in Construct 3 (with the addon installed). Each layout shows one feature with a handful of events: screens, popups and tooltips, a pause menu, animations, a window you can drag, notifications that stack up, and four ways to get an answer from a popup.
 
 ---
 
@@ -562,6 +562,35 @@ Event: Touch → On tap gesture on NoButton
 
 The rest of this guide shortens the first action to `Show popup "Confirm"`.
 
+### Get an answer from a popup
+
+Store the answer on the popup's layer with **Set layer data**, and read it when the popup has closed. The answer starts as `"cancel"`, so closing the popup any other way counts as cancelling.
+
+```text
+// Ask
+Event: Touch → On tap gesture on DeleteButton
+  Action: UIDirector → Set "Confirm" data "answer" to "cancel"
+  Action: UIDirector → Show popup "Confirm"
+
+// One event for all the buttons on the popup. Their answer variable holds "yes" or "no".
+Event: Touch → On tap gesture on AnswerButton
+  Action: UIDirector → Set "Confirm" data "answer" to AnswerButton.answer
+  Action: UIDirector → Hide popup "Confirm"
+
+// Use the answer
+Event: UIDirector → On "Confirm" closed
+Condition: System → UIDirector.LayerData("Confirm", "answer") = "yes"
+  Action: Delete the save
+```
+
+- Set the answer **before** `Hide popup`.
+- `On closed` runs after the closing animation, so you can show the same popup again there for a second question.
+- `Go back` closes screens, not popups. Give Escape its own event, as in [Use Case 30](#use-case-30---ask-before-leaving-with-unsaved-changes).
+- Changing layout closes the popup without running `On closed`, unless **Persist Across Layouts** is on.
+- Savegames keep layer data, so a question that was open is still waiting after loading.
+
+See [Use Cases 27 to 32](#use-case-27---one-popup-for-every-question) for complete examples.
+
 ### Message that hides itself
 
 ```text
@@ -812,6 +841,8 @@ Event: Button "Yes, Delete" (in dialog) → On clicked
 Event: Button "Cancel" (in dialog) → On clicked
   Action: UIDirector → Hide popup "Confirm Dialog"
 ```
+
+To use the same popup for more than one question, see [Use Case 27](#use-case-27---one-popup-for-every-question).
 
 ---
 
@@ -1195,6 +1226,176 @@ Objects driven by `_playOpen` / `_playClose` are excluded from the layer sweep, 
 ```
 
 Read it top down. The **behaviours visible** line proves UIDirector can see the objects and what is attached to them. The **animated** count tells you how many it is driving. Anything named after *left to their behaviour* or *held in place by Anchor* is deliberately excluded, and that name is your answer. If a slide or scale has nothing at all to animate, UIDirector warns even with Debug Mode off.
+
+### Use Case 27 - One Popup for Every Question
+
+**Scenario:** deleting a save, quitting and buying all need a "Yes / No", and you don't want three popups.
+
+Put the steps for asking in a function. The popup remembers which question it is showing. This is the **Confirm** layout in the example project.
+
+```text
+Function: Ask (Name, Message)
+  Action: UIDirector → Set "Question" data "question" to Name
+  Action: UIDirector → Set "Question" data "answer" to "cancel"
+  Action: QuestionText → Set text to Message
+  Action: UIDirector → Show popup "Question"
+
+Event: Touch → On tap gesture on DeleteButton
+  Action: Functions → Ask ("delete", "Delete your save?")
+
+Event: Touch → On tap gesture on QuitButton
+  Action: Functions → Ask ("quit", "Quit the game?")
+
+// ── Yes and No ──
+Event: Touch → On tap gesture on AnswerButton
+  Action: UIDirector → Set "Question" data "answer" to AnswerButton.answer
+  Action: UIDirector → Hide popup "Question"
+
+// ── What was asked, and what was the answer ──
+Event: UIDirector → On "Question" closed
+Condition: System → UIDirector.LayerData("Question", "answer") = "yes"
+  Sub-event: System → UIDirector.LayerData("Question", "question") = "quit"
+    Action: Browser → Close
+  Sub-event: System → Else
+             System → UIDirector.LayerData("Question", "question") = "sure"
+    Action: Delete the save
+  Sub-event: System → Else
+             System → UIDirector.LayerData("Question", "question") = "delete"
+    Action: Functions → Ask ("sure", "This cannot be undone. Are you sure?")
+```
+
+Deleting asks twice with the same popup. Keep the event that asks again last, because it changes the stored question.
+
+### Use Case 28 - Pick a Reward on Level Up
+
+**Scenario:** the game stops, shows three rewards and goes on once the player has picked one. This is the **LevelUp** layout in the example project.
+
+```text
+Event: On start of layout
+  Action: UIDirector → Set up layer "Rewards" as Popup (animation: Slide Up)
+  Action: UIDirector → Set game time scale to 0 while "Rewards" is open
+
+Event: The player gains a level
+  Action: UIDirector → Show popup "Rewards"
+
+// ── One event for all the rewards ──
+Event: Touch → On tap gesture on RewardButton
+  Action: UIDirector → Set "Rewards" data "answer" to RewardButton.reward
+  Action: UIDirector → Hide popup "Rewards"
+
+Event: UIDirector → On "Rewards" closed
+  Sub-event: System → UIDirector.LayerData("Rewards", "answer") = "Attack"
+    Action: System → Add 2 to Attack
+  Sub-event: System → UIDirector.LayerData("Rewards", "answer") = "Health"
+    Action: System → Add 5 to Health
+```
+
+There is no Cancel button and no Escape event, so the player has to pick. With UIForge, use its **Cancel back** in **On back pressed** while the popup is open, because its back button closes popups.
+
+### Use Case 29 - Choose How Many to Buy
+
+**Scenario:** a shop popup with − and + buttons. Nothing is paid until the player presses Buy. This is the **BuyAmount** layout in the example project.
+
+```text
+Event: Touch → On tap gesture on BuyPotionsButton
+Condition: System → Money ≥ 20
+  Action: System → Set Count to 1
+  Action: UIDirector → Set "Amount" data "answer" to "cancel"
+  Action: UIDirector → Show popup "Amount"
+
+Event: Touch → On tap gesture on MinusButton
+  Action: System → Set Count to max(Count - 1, 1)
+
+Event: Touch → On tap gesture on PlusButton
+  Action: System → Set Count to min(Count + 1, floor(Money / 20))
+
+Event: Touch → On tap gesture on AnswerButton          // Buy or Cancel
+  Action: UIDirector → Set "Amount" data "answer" to AnswerButton.answer
+  Action: UIDirector → Hide popup "Amount"
+
+Event: UIDirector → On "Amount" closed
+Condition: System → UIDirector.LayerData("Amount", "answer") = "buy"
+  Action: System → Subtract Count * 20 from Money
+  Action: System → Add Count to Potions
+```
+
+The same works for a name: put a Text Input on the popup and read its text in `On closed`.
+
+### Use Case 30 - Ask Before Leaving with Unsaved Changes
+
+**Scenario:** the player changed a setting and presses Back. Ask whether to save, discard or stay. This is the **UnsavedChanges** layout in the example project.
+
+```text
+Function: LeaveSettings
+  Sub-event: System → Music = SavedMusic                 // nothing changed
+    Action: UIDirector → Go back
+  Sub-event: System → Else
+    Action: UIDirector → Set "Unsaved" data "answer" to "cancel"
+    Action: UIDirector → Show popup "Unsaved"
+
+Event: Touch → On tap gesture on BackButton
+  Action: Functions → LeaveSettings
+
+// ── Escape closes the question first ──
+Event: Keyboard → On Escape pressed
+  Sub-event: UIDirector → "Unsaved" is open
+    Action: UIDirector → Hide popup "Unsaved"
+  Sub-event: System → Else
+             UIDirector → "Settings" is current screen
+    Action: Functions → LeaveSettings
+
+Event: UIDirector → On "Unsaved" closed
+  Sub-event: System → UIDirector.LayerData("Unsaved", "answer") = "save"
+    Action: System → Set SavedMusic to Music
+    Action: UIDirector → Go back
+  Sub-event: System → UIDirector.LayerData("Unsaved", "answer") = "discard"
+    Action: System → Set Music to SavedMusic
+    Action: UIDirector → Go back
+```
+
+Cancel needs no event: the popup closes and the settings are still open. The three buttons set the answer in one event, as in Use Case 27.
+
+### Use Case 31 - Choices in a Conversation
+
+**Scenario:** a character asks something, and what the player says changes the next line.
+
+```text
+Function: Talk (Name, Line, ChoiceA, ChoiceB)
+  Action: UIDirector → Set "Talk" data "question" to Name
+  Action: UIDirector → Set "Talk" data "answer" to "b"    // closing it another way counts as the second choice
+  Action: LineText → Set text to Line
+  Action: ChoiceTextA → Set text to ChoiceA
+  Action: ChoiceTextB → Set text to ChoiceB
+  Action: UIDirector → Show popup "Talk"
+
+Event: Player → On collision with Guard
+  Action: Functions → Talk ("guard", "Halt! Who goes there?", "A friend.", "None of your business.")
+
+Event: Touch → On tap gesture on ChoiceButton             // its choice variable is "a" or "b"
+  Action: UIDirector → Set "Talk" data "answer" to ChoiceButton.choice
+  Action: UIDirector → Hide popup "Talk"
+
+Event: UIDirector → On "Talk" closed
+Condition: System → UIDirector.LayerData("Talk", "question") = "guard"
+  Sub-event: System → UIDirector.LayerData("Talk", "answer") = "a"
+    Action: Functions → Talk ("password", "Then you know the password.", "Swordfish.", "I forgot.")
+  Sub-event: System → Else
+    Action: System → Set GuardIsAngry to true
+```
+
+### Use Case 32 - Answer with a Gamepad (UIForge)
+
+**Scenario:** the same questions, answered with a gamepad or the keyboard.
+
+UIForge needs no extra events. It focuses the first button when the popup is ready, and gives focus back when it closes. With ButtonKit buttons, one trigger covers the mouse, touch, Enter and gamepad A:
+
+```text
+Event: AnswerButton → On clicked (ButtonKit)
+  Action: UIDirector → Set "Question" data "answer" to AnswerButton.answer
+  Action: UIDirector → Hide popup "Question"
+```
+
+UIForge's back button closes the popup in front. The answer is still `"cancel"` then, so `On closed` treats it like any other cancel. Leave out your own Escape event, or both will react to the same key.
 
 ### Other game-genre patterns
 
