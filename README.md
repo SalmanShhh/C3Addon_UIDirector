@@ -1,9 +1,9 @@
 <img src="./src/icon.svg" width="100" /><br>
 # UIDirector
 <i>Turn layers into screens, popups, tooltips and HUDs. Go to a screen, go back, show a popup or pause the game with one action each, with opening and closing animations.</i> <br>
-### Version 1.4.0.0
+### Version 1.4.1.0
 
-[<img src="https://placehold.co/200x50/4493f8/FFF?text=Download&font=montserrat" width="200"/>](https://github.com/SalmanShhh/C3Addon_UIDirector/releases/download/salmanshh_uidirector-1.4.0.0.c3addon/salmanshh_uidirector-1.4.0.0.c3addon)
+[<img src="https://placehold.co/200x50/4493f8/FFF?text=Download&font=montserrat" width="200"/>](https://github.com/SalmanShhh/C3Addon_UIDirector/releases/download/salmanshh_uidirector-1.4.1.0.c3addon/salmanshh_uidirector-1.4.1.0.c3addon)
 <br>
 <sub> [See all releases](https://github.com/SalmanShhh/C3Addon_UIDirector/releases) </sub> <br>
 

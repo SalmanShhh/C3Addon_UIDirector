@@ -1943,19 +1943,115 @@ export default function (parentClass) {
     _snapshotInteractive() {
       const snap = new Map();
       for (const entry of this._layers.values()) {
-        if (entry.role === "normal" && !entry.absent) {
-          snap.set(entry.name, entry.ref?.isInteractive ?? false);
+        if (entry.role === "normal" && !entry.absent) snap.set(entry.name, this._inputWhenSettled(entry));
+      }
+      // Screens that are still closing have not given input back yet, so take that over from them.
+      for (const e of this._layers.values()) {
+        for (const [name, on] of e.closingFrame?.interactiveSnapshot ?? []) {
+          if (on) snap.set(name, true);
         }
       }
       return snap;
     }
 
+    // The state a screen goes back to when it is closed again. Not simply its state right now: it can
+    // be opened while its last closing animation is still running, or twice in one back history.
+    _stateBeforeOpening(entry) {
+      const open = this._focusStack.find((f) => f.layerName === entry.name);
+      if (open) return open.returnTo;
+      if (this._isInTransition(entry)) {
+        const target = entry.transitionDir === "closing" ? this._closingTarget(entry) : entry.openingState;
+        if (target) return target;
+      }
+      return entry.state === "focused" ? "hidden" : entry.state;
+    }
+
+    // The state a closing animation is heading for.
+    _closingTarget(entry) {
+      return entry.pendingState ?? (entry.closingFrame ? this._stateAfterClosing(entry.closingFrame) : "hidden");
+    }
+
+    // The state of a screen once `frame` is closed: still open if it is further back as well.
+    _stateAfterClosing(frame) {
+      return this._focusStack.some((f) => f.layerName === frame.layerName) ? "focused" : frame.returnTo;
+    }
+
+    _applyClosedFrame(entry, frame) {
+      const state = this._stateAfterClosing(frame);
+      const isCovered = this._isCoveredByScreen(entry);
+      this._applyState(entry, state);
+      if (isCovered) entry.ref.isInteractive = false;
+      if (isCovered || state !== "focused") this._forgetPopupBlock(entry);
+    }
+
+    // Whether the layer takes input, or will once its animation has finished.
+    _inputWhenSettled(entry) {
+      if (!entry.ref) return false;
+      if (this._isInTransition(entry)) {
+        const isClosing = entry.transitionDir === "closing";
+        if (isClosing && this._isCoveredByScreen(entry)) return false;
+        const target = isClosing ? this._closingTarget(entry) : entry.openingState;
+        return target !== "hidden" && target !== "disabled" && !this._isHeldByScreen(entry);
+      }
+      if ([...this._layers.values()].some((e) => e.blockedLayers.has(entry.name))) return true;   // only by a popup
+      return entry.ref.isInteractive ?? false;
+    }
+
+    // Whether a screen that opened during this layer's animation still blocks its input.
+    _isHeldByScreen(entry) {
+      return entry.heldBy.some((frame) => this._focusStack.includes(frame));
+    }
+
+    // End of an animation that leaves the layer open.
+    _applyOpened(entry, state) {
+      this._applyState(entry, state);
+      if (this._isHeldByScreen(entry)) entry.ref.isInteractive = false;
+      this._reapplyPopupBlocks();
+    }
+
+    // Set visible decides over a layer while screens are open or closing: when they give input
+    // back, they must use this instead of how the layer was when they opened.
+    _rememberInput(entry, on) {
+      if (!on) this._forgetPopupBlock(entry);
+      const index = this._focusStack.findLastIndex((f) => f.layerName === entry.name);
+      let value = on;
+      for (const frame of this._focusStack.slice(index + 1)) {
+        frame.interactiveSnapshot.set(entry.name, value);
+        if (this._getEntry(frame.layerName)?.isModal) value = false;
+      }
+      for (const e of this._layers.values()) {
+        if (e !== entry) e.closingFrame?.interactiveSnapshot.set(entry.name, on);
+      }
+    }
+
     _restoreInteractiveSnapshot(snapshot) {
       for (const [name, wasInteractive] of snapshot) {
         const entry = this._getEntry(name);
-        if (entry?.ref) entry.ref.isInteractive = wasInteractive;
+        // One that is opening or closing settles this at the end of its animation.
+        if (entry?.ref && !this._isInTransition(entry)) entry.ref.isInteractive = wasInteractive;
       }
+      this._reapplyPopupBlocks();
       this._syncCollisions();
+    }
+
+    // Gives input back for a screen whose closing animation ended or was cut short.
+    _finishClosingFrame(entry) {
+      const frame = entry.closingFrame;
+      if (!frame) return;
+      entry.closingFrame = null;
+      this._restoreInteractiveSnapshot(frame.interactiveSnapshot);
+    }
+
+    // `frame` was opened or closed while other screens are still closing. It gives input back in
+    // their place, so that whichever finishes last does not undo it.
+    _takeOverClosingFrames(frame) {
+      for (const e of this._layers.values()) {
+        if (!e.closingFrame || e.closingFrame === frame) continue;
+        for (const [name, on] of e.closingFrame.interactiveSnapshot) {
+          if (!frame.interactiveSnapshot.has(name)) frame.interactiveSnapshot.set(name, on);
+        }
+        e.closingFrame.interactiveSnapshot = new Map();
+      }
     }
 
     // ─────────────────────────────────────────────────────────
@@ -2255,6 +2351,8 @@ export default function (parentClass) {
       // be applied later (by "Finish animation") to the open screen. Cleared before anything here
       // can fire a trigger, so a close started synchronously from those triggers keeps its own.
       entry.pendingState = null;
+      entry.openingState = null;
+      entry.heldBy = [];
       // A popup's "closing" flag ends when anything supersedes its close (see _isPopupClosing).
       if (entry.role === "popup") this._hubMarkDirty();
       this._lastChangedLayer = entry.name;
@@ -2309,6 +2407,7 @@ export default function (parentClass) {
       if (entry.role === "popup") this._hubMarkDirty();
       this._lastChangedLayer = entry.name;
       entry.transitionDir = "closing";
+      entry.heldBy = [];
       this._trigger("OnLayerClosing");
 
       const motions = this._collectFlourishCue(entry.ref);
@@ -2360,6 +2459,7 @@ export default function (parentClass) {
       entry.pendingState = null;
       this._flushDeferredReset(entry);
       this._resumePositionOwners(entry);
+      this._finishClosingFrame(entry);
     }
 
     _prepareForClosing(entry, pendingState = null) {
@@ -2404,7 +2504,6 @@ export default function (parentClass) {
         popupTimed: false,
         isToast: false,
         blocksBehind: false,
-        blockDepth: 0,
         blockedLayers: new Set(),
         animType: null,
         animDuration: null,
@@ -2418,6 +2517,9 @@ export default function (parentClass) {
         animTo: 0,
         animOnComplete: null,
         pendingState: null,
+        openingState: null,  // the state Set visible is opening the layer to
+        heldBy: [],          // frames of the blocking screens opened during its animation
+        closingFrame: null,  // its frame, from Go back until the closing animation has finished
         animBaseTransforms: null,
         animPinned: null,
         animSuspendedOwners: null,
@@ -2597,7 +2699,16 @@ export default function (parentClass) {
       this._animatingLayers.delete(layerName);
       if (entry) this._unblockBehind(entry);
       const stackSizes = this._focusStack.length + this._popupStack.length;
+      if (entry) this._finishClosingFrame(entry);
+      const index = this._focusStack.findIndex((f) => f.layerName === layerName);
+      const frame = this._focusStack[index];
+      const above = this._focusStack.slice(index + 1).find((f) => f.layerName !== layerName);
       this._focusStack = this._focusStack.filter(f => f.layerName !== layerName);
+      if (frame && above) {
+        for (const [name, on] of frame.interactiveSnapshot) above.interactiveSnapshot.set(name, on);
+      } else if (frame) {
+        this._restoreInteractiveSnapshot(frame.interactiveSnapshot);
+      }
       this._popupStack = this._popupStack.filter(n => n !== layerName);
       if (this._focusStack.length + this._popupStack.length !== stackSizes) this._hubMarkDirty();
       if (this._activeTooltip === layerName) this._activeTooltip = null;
@@ -2637,25 +2748,59 @@ export default function (parentClass) {
       // Hiding a hidden layer would flash it on screen to play the closing animation.
       if (state === "hidden" && entry.state === "hidden" && !entry.animating) return;
 
+      const wantsInput = state === "visible" || state === "focused";
+      const moving = this._isInTransition(entry) ? entry.transitionDir : "";
+      const isShown = entry.ref.isVisible && entry.state !== "hidden";
+
+      // Already on its way there, so an event that runs every tick does not restart the animation.
+      if (moving === "closing" && state === "hidden" && this._closingTarget(entry) === "hidden") return;
+      if (moving === "opening" && state !== "hidden") {
+        const target = entry.openingState ?? "visible";
+        if ((target === "disabled") === (state === "disabled")) return;
+        if (entry.openingState !== null) {
+          entry.openingState = state;
+          this._rememberInput(entry, wantsInput);
+          return;
+        }
+      }
+      if (!moving && isShown && state === "disabled" && entry.state === "disabled") return;
+      if (!moving && isShown && state === "visible" && (entry.state === "visible" || entry.state === "focused")) {
+        // Nothing to show. It may only have lost its input, for example to Set layer interactive.
+        const isBlocked = this._isCoveredByScreen(entry) ||
+          this._popupStack.some((name) => this._getEntry(name)?.blocksBehind);
+        if (!isBlocked) this._applyState(entry, entry.state);
+        return;
+      }
+
+      this._finishClosingFrame(entry);
+      this._rememberInput(entry, wantsInput);
       entry.prevState = entry.state;
       this._markLastChanged(layerName, state);
 
-      const config = this._getAnimConfig(entry);
-
-      if ((state === "visible" || state === "focused") && config.type !== "none") {
-        this._runOpeningTransition(entry, () => {
-          this._applyState(entry, state);
-          this._emitLayerStateChanged();
-        });
-      } else if ((state === "hidden" || state === "disabled") && config.type !== "none") {
+      // Only appearing and disappearing are animated. A layer that is on screen stays there when it
+      // is disabled or enabled again.
+      const hasAnimation = this._getAnimConfig(entry).type !== "none";
+      if (hasAnimation && state === "hidden") {
         this._prepareForClosing(entry, state);
         this._runClosingTransition(entry, () => {
           this._applyAndClearPendingState(entry);
           this._emitLayerStateChanged();
         });
+        // Again: an opening animation this interrupted has just asked for input back.
+        if (entry.transitionDir === "closing") this._rememberInput(entry, false);
+      } else if (hasAnimation && (!isShown || (moving && state !== "disabled"))) {
+        this._runOpeningTransition(entry, () => {
+          const target = entry.openingState ?? state;
+          this._markLastChanged(layerName, target);
+          this._applyOpened(entry, target);
+          this._rememberInput(entry, target !== "disabled");
+          this._emitLayerStateChanged();
+        });
+        entry.openingState = state;
       } else {
         this._abandonTransition(entry);
         this._applyState(entry, state);
+        this._reapplyPopupBlocks();
         this._emitLayerStateChanged();
       }
     }
@@ -2731,14 +2876,19 @@ export default function (parentClass) {
       const snapshot  = this._snapshotInteractive();
       const savedIndex = this._getSublayerIndex(this._getContainerDirectChild(entry.ref));
 
-      this._focusStack.push({ layerName, savedIndex, interactiveSnapshot: snapshot });
+      const frame = { layerName, savedIndex, interactiveSnapshot: snapshot, returnTo: this._stateBeforeOpening(entry) };
+      this._focusStack.push(frame);
       this._hubMarkDirty();
+      entry.closingFrame = null;   // reopened while it was closing: the snapshot has what it knew
 
       this._raiseSublayerAbove(entry.ref, this._screenNames());
 
       if (entry.isModal) {
+        this._takeOverClosingFrames(frame);
         for (const e of this._layers.values()) {
           if (e.role === "normal" && e.name !== layerName && !e.absent) {
+            if (this._isInTransition(e)) e.heldBy.push(frame);
+            this._forgetPopupBlock(e);   // from here on this screen gives it back
             e.ref.isInteractive = false;
             this._setLayerCollisions(e, false);
           }
@@ -2753,8 +2903,7 @@ export default function (parentClass) {
       this._updateDimLayer();
 
       this._runOpeningTransition(entry, () => {
-        this._applyState(entry, "focused");
-        this._reapplyPopupBlocks();
+        this._applyOpened(entry, "focused");
         this._hubQueueReady(layerName);
         this._trigger("OnScreenShown");
         this._emitLayerStateChanged();
@@ -2781,16 +2930,18 @@ export default function (parentClass) {
       this._lastChangedLayer   = frame.layerName;
 
       if (!entry?.ref) return;   // no longer managed, so there is nothing to close
+      this._takeOverClosingFrames(frame);
+      entry.closingFrame = frame;
       this._prepareForClosing(entry);
       this._updateDimLayer();
 
       // Back navigation is the only path that enables "mirror on back" animation behavior.
       this._runClosingTransition(entry, () => {
-        this._applyState(entry, entry.prevState);
+        this._applyClosedFrame(entry, frame);
         this._restoreRuntimeTimescale(entry);
         // Only now that it is closed: moving it back earlier would hide its closing animation.
         this._moveSublayerToIndex(this._getContainerDirectChild(entry.ref), frame.savedIndex);
-        this._restoreInteractiveSnapshot(frame.interactiveSnapshot);
+        this._finishClosingFrame(entry);
         this._reapplyPopupBlocks();
         this._queueReadyForTopScreen();
         this._trigger("OnScreenHidden");
@@ -2853,7 +3004,6 @@ export default function (parentClass) {
       entry.popupTimed = false;
       entry.isToast = isToast;
       entry.blocksBehind = blocks && entry.isModal;
-      entry.blockDepth = this._focusStack.length;
       this._blockBehind(entry);
       this._hubMarkDirty();
 
@@ -2890,6 +3040,10 @@ export default function (parentClass) {
     }
 
     // For when a screen settles after a popup was already shown in front of it.
+    _forgetPopupBlock(entry) {
+      for (const e of this._layers.values()) e.blockedLayers.delete(entry.name);
+    }
+
     _reapplyPopupBlocks() {
       for (const name of this._popupStack) {
         const popup = this._getEntry(name);
@@ -2908,23 +3062,14 @@ export default function (parentClass) {
       const front = this._popupStack.slice(index + 1).map((n) => this._getEntry(n)).find((e) => e?.blocksBehind);
       if (front) {
         for (const name of blocked) front.blockedLayers.add(name);
-        front.blockDepth = Math.min(front.blockDepth, entry.blockDepth);
         return;
       }
 
-      // Screens opened while the popup was up recorded these layers as blocked: correct that, and
-      // leave them off now if one of those screens blocks them itself.
-      const later = this._focusStack.slice(entry.blockDepth);
       for (const name of blocked) {
         const e = this._getEntry(name);
         if (!e?.ref || e.absent) continue;
-        for (const frame of later) {
-          frame.interactiveSnapshot.set(name, true);
-          if (this._getEntry(frame.layerName)?.isModal) break;
-        }
-        const covered = later.some((f) => f.layerName !== name && this._getEntry(f.layerName)?.isModal);
-        const settling = e.animating || e.state === "hidden" || e.state === "disabled";
-        if (!covered && !settling) e.ref.isInteractive = true;
+        const settling = this._isInTransition(e) || e.state === "hidden" || e.state === "disabled";
+        if (!settling) e.ref.isInteractive = true;
       }
     }
 
@@ -3080,6 +3225,7 @@ export default function (parentClass) {
         this._focusStack.pop();
         this._hubMarkDirty();
         this._closeFrameInstantly(frame);
+        this._takeOverClosingFrames(frame);
         this._restoreInteractiveSnapshot(frame.interactiveSnapshot);
         this._lastChangedLayer = frame.layerName;
         this._trigger("OnLayerClosed");
@@ -3094,7 +3240,7 @@ export default function (parentClass) {
       if (!entry?.ref) return;
       this._abandonTransition(entry);
       this._moveSublayerToIndex(this._getContainerDirectChild(entry.ref), frame.savedIndex);
-      this._applyState(entry, entry.prevState ?? "hidden");
+      this._applyClosedFrame(entry, frame);
       this._restoreRuntimeTimescale(entry);
     }
 
@@ -3141,6 +3287,7 @@ export default function (parentClass) {
         closed.push(frame);
       }
       // Input as it was while the root was the current screen.
+      this._takeOverClosingFrames(closed.at(-1));
       this._restoreInteractiveSnapshot(closed.at(-1).interactiveSnapshot);
 
       // Ensure root screen is fully interactive.
@@ -3148,6 +3295,7 @@ export default function (parentClass) {
       if (rootFrame) {
         const rootEntry = this._getEntry(rootFrame.layerName);
         if (rootEntry) this._applyState(rootEntry, "focused");
+        this._reapplyPopupBlocks();
         this._lastChangedLayer = rootFrame.layerName;
         if (rootEntry) this._hubQueueReady(rootFrame.layerName);
       }
@@ -3251,6 +3399,9 @@ export default function (parentClass) {
       const owners = [];
       const transitions = [];
       const motions = [];
+      // Input that closing screens would still have given back.
+      const input = [];
+      for (const entry of this._layers.values()) input.push(...(entry.closingFrame?.interactiveSnapshot ?? []));
 
       // Suspended Anchor / cursor behaviours: C3 saves their disabled state, and after a load no
       // transition is running to hand control back. Covers layers whose tween has finished but
@@ -3291,16 +3442,21 @@ export default function (parentClass) {
           const isPopup = this._popupStack.includes(name);
           if (entry.transitionDir === "opening") {
             const isScreen = this._focusStack.some((f) => f.layerName === name);
-            transitions.push({ name, target: isScreen ? "focused" : "visible", closingPopup: false });
+            transitions.push({
+              name,
+              target: entry.openingState ?? (isScreen ? "focused" : "visible"),
+              closingPopup: false,
+              held: this._isHeldByScreen(entry),
+            });
           } else if (entry.transitionDir === "closing") {
-            const target = entry.pendingState ?? (isPopup ? "hidden" : (entry.prevState ?? "hidden"));
+            const target = this._closingTarget(entry);
             transitions.push({ name, target, closingPopup: isPopup });
           }
         }
       }
 
       if (!instances.length && !layers.length && !owners.length && !transitions.length && !motions.length) return null;
-      return { instances, layers, owners, transitions, motions };
+      return { instances, layers, owners, transitions, motions, input };
     }
 
     // After loading a savegame taken mid-transition, which screens take input follows from the
@@ -3308,9 +3464,11 @@ export default function (parentClass) {
     // screens below it.
     _restoreScreenInteractivity() {
       let blocked = false;
+      const seen = new Set();   // a screen can be open twice: the one in front counts
       for (let i = this._focusStack.length - 1; i >= 0; i--) {
         const entry = this._layers.get(this._focusStack[i].layerName);
-        if (!entry?.ref) continue;
+        if (!entry?.ref || seen.has(entry)) continue;
+        seen.add(entry);
         entry.ref.isInteractive = !blocked && entry.state !== "hidden" && entry.state !== "disabled";
         if (entry.isModal) blocked = true;
       }
@@ -3354,11 +3512,14 @@ export default function (parentClass) {
 
       // Transitions in flight when the game was saved end in their target state. C3 has restored
       // the saved layer state by now, so this is not overwritten.
+      this._restoreInteractiveSnapshot(pending.input ?? []);
       let transitionsApplied = false;
       for (const rec of pending.transitions ?? []) {
         const entry = this._layers.get(rec.name);
         if (!entry?.ref) continue;
         this._applyState(entry, rec.target);
+        if (rec.held) entry.ref.isInteractive = false;
+        if (rec.target === "hidden" || rec.target === "disabled") this._forgetPopupBlock(entry);
         if (rec.closingPopup) {
           const index = this._popupStack.indexOf(rec.name);
           if (index >= 0) {
@@ -3413,13 +3574,14 @@ export default function (parentClass) {
           savedRuntimeTimescale: entry.savedRuntimeTimescale,
           isToast:          entry.isToast,
           blocksBehind:     entry.blocksBehind,
-          blockDepth:       entry.blockDepth,
           blockedLayers:    [...entry.blockedLayers],
         });
       }
       return {
         layers,
         focusStack:    this._focusStack.map(f => f.layerName),
+        focusInput:    this._focusStack.map(f => [...f.interactiveSnapshot]),
+        focusReturn:   this._focusStack.map(f => f.returnTo),
         popupStack:    [...this._popupStack],
         activeTooltip: this._activeTooltip,
         tagRules:      this._tagRules,
@@ -3470,7 +3632,6 @@ export default function (parentClass) {
         entry.savedRuntimeTimescale = l.savedRuntimeTimescale ?? null;
         entry.isToast = l.isToast ?? false;
         entry.blocksBehind = l.blocksBehind ?? false;
-        entry.blockDepth = l.blockDepth ?? 0;
         entry.blockedLayers = new Set(l.blockedLayers ?? []);
         this._layers.set(l.name, entry);
         if (l.notifications) {
@@ -3482,14 +3643,21 @@ export default function (parentClass) {
       // Applied on "afterload", once the instances can be looked up (see _settlePendingSettle).
       this._pendingSettle = o.pendingSettle ?? null;
 
-      for (const name of (o.focusStack ?? [])) {
+      for (const [i, name] of (o.focusStack ?? []).entries()) {
         const entry = this._layers.get(name);
         if (entry?.ref) {
           this._focusStack.push({
             layerName:           name,
             savedIndex:          this._getSublayerIndex(entry.ref),
-            interactiveSnapshot: new Map(),
+            interactiveSnapshot: new Map(o.focusInput?.[i] ?? []),
+            returnTo:            o.focusReturn?.[i] ?? (entry.prevState === "focused" ? "hidden" : entry.prevState),
           });
+        }
+      }
+      // Missing from savegames made with 1.4.0.0 or older: what is open takes input again on the way back.
+      if (!o.focusInput) {
+        for (const entry of this._layers.values()) {
+          if (entry.role === "normal") this._rememberInput(entry, entry.state === "visible" || entry.state === "focused");
         }
       }
     }
