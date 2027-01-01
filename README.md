@@ -35,9 +35,9 @@ npm run dev
 ```
 
 ## Examples Files
-| Description | Download |
-| --- | --- |
-| UI Director Example | [<img src="https://placehold.co/120x30/4493f8/FFF?text=Download&font=montserrat" width="120"/>](https://github.com/SalmanShhh/C3Addon_UIDirector/raw/refs/heads/main/examples/UI%20Director%20Example.c3p) |
+| Images | Description | Download |
+| --- | --- | --- |
+| <img src="./examples/UI Director Example 01 Contents.png" width="100" /><img src="./examples/UI Director Example 02 Screens.png" width="100" /><img src="./examples/UI Director Example 03 Popups.png" width="100" /><img src="./examples/UI Director Example 04 Pause menu.png" width="100" /><img src="./examples/UI Director Example 05 Animations.png" width="100" /><img src="./examples/UI Director Example 06 Item window.png" width="100" /><img src="./examples/UI Director Example 07 Notifications.png" width="100" /><img src="./examples/UI Director Example 08 Confirm.png" width="100" /><img src="./examples/UI Director Example 09 Level up.png" width="100" /><img src="./examples/UI Director Example 10 Buy amount.png" width="100" /><img src="./examples/UI Director Example 11 Unsaved changes.png" width="100" /> | UI Director Example | [<img src="https://placehold.co/120x30/4493f8/FFF?text=Download&font=montserrat" width="120"/>](https://github.com/SalmanShhh/C3Addon_UIDirector/raw/refs/heads/main/examples/UI%20Director%20Example.c3p) |
 
 ---
 ## Properties

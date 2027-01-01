@@ -881,14 +881,14 @@ There is nothing to connect. Add the addons you want and they find each other, w
 
 | Addon | What it adds | What happens with UIDirector |
 |---|---|---|
-| **UIForge** | Gamepad and keyboard | Every screen and popup becomes a menu. The first button gets focus when it is ready, and the back button closes popups and screens. |
+| **Menu Navigator** (called UIForge before version 1.4) | Gamepad and keyboard | Every screen and popup becomes a menu. The first button gets focus when it is ready, and the back button closes popups and screens. |
 | **ButtonKit** | Buttons with hover and pressed looks | Buttons ignore input while their screen is hidden, covered or animating. |
 | **Virtual Cursor** | A pointer moved with a stick or keys | Buttons on a hidden or inactive screen ignore the cursor. |
 | **FlourishCue** | Animations for single objects | Its objects open and close with their layer, and UIDirector waits for the slowest one. |
 
 ### Pattern 1: buttons for mouse, touch and gamepad
 
-With ButtonKit and UIForge, one trigger covers a click, a tap, Enter and gamepad A.
+With ButtonKit and Menu Navigator, one trigger covers a click, a tap, Enter and gamepad A.
 
 ```
 Event: MenuButton -> On clicked (ButtonKit)
@@ -896,20 +896,20 @@ Event: MenuButton -> On clicked (ButtonKit)
   // target is an instance variable with the name of the screen
 ```
 
-### Pattern 2: let UIForge go back
+### Pattern 2: let Menu Navigator go back
 
-UIForge's back button closes the popup in front, or the current screen when no popup is open. It never closes the first screen. Do not add your own Escape event, or both react to the same key.
+Menu Navigator's back button closes the popup in front, or the current screen when no popup is open. It never closes the first screen. Do not add your own Escape event, or both react to the same key.
 
 ```
 // Ask before leaving the game from the first screen
-Event: UIForge -> On back pressed
+Event: MenuNavigator -> On back pressed
   Condition: System -> UIDirector.ScreenCount <= 1
   Condition: UIDirector -> Any popup is open (inverted)
-    Action: UIForge -> Cancel back
+    Action: MenuNavigator -> Cancel back
     Action: UIDirector -> Show popup "Quit"
 ```
 
-**Cancel back** stops UIForge from going back by itself this time.
+**Cancel back** stops Menu Navigator from going back by itself this time.
 
 ### Pattern 3: buttons that arrive one after another
 
@@ -946,9 +946,9 @@ Event: System -> On start of layout
   Action: UIDirector -> Set up layer "Pause" as Popup (animation: Fade)
   Action: UIDirector -> Set game time scale to 0 while "Pause" is open
 
-Event: UIForge -> On back pressed
+Event: MenuNavigator -> On back pressed
   Condition: UIDirector -> Any popup is open (inverted)
-    Action: UIForge -> Cancel back
+    Action: MenuNavigator -> Cancel back
     Action: UIDirector -> Show popup "Pause"
   // Pressing back again closes the popup without any event
 
@@ -1850,7 +1850,7 @@ Event: UIDirector -> On "Rewards" closed
     Action: System -> Add 5 to Health
 ```
 
-There is no Cancel button and no Escape event, so the player has to pick. With UIForge, use its **Cancel back** in **On back pressed** while the popup is open, because its back button closes popups.
+There is no Cancel button and no Escape event, so the player has to pick. With Menu Navigator, use its **Cancel back** in **On back pressed** while the popup is open, because its back button closes popups.
 
 ### Use Case 29: Choose how many to buy
 
@@ -1955,7 +1955,7 @@ Event: UIDirector -> On "Talk" closed
 
 **Scenario:** The same questions, answered with a gamepad or the keyboard.
 
-UIForge needs no extra events. It focuses the first button when the popup is ready, and gives focus back when it closes.
+Menu Navigator needs no extra events. It focuses the first button when the popup is ready, and gives focus back when it closes.
 
 ```
 Event: AnswerButton -> On clicked (ButtonKit)
@@ -1964,7 +1964,7 @@ Event: AnswerButton -> On clicked (ButtonKit)
   // Covers the mouse, touch, Enter and gamepad A
 ```
 
-UIForge's back button closes the popup in front. The answer is still `"cancel"` then, so **On closed** treats it like any other cancel. Leave out your own Escape event, or both will react to the same key.
+Menu Navigator's back button closes the popup in front. The answer is still `"cancel"` then, so **On closed** treats it like any other cancel. Leave out your own Escape event, or both will react to the same key.
 
 ### Other game use cases
 
